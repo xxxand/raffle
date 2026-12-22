@@ -68,7 +68,7 @@ class AudioHelper:
                 self._music.play()
             elif self._music is not None:
                 self._music.stop()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logging.getLogger(__name__).debug("背景音乐播放失败", exc_info=True)
 
     def play_sfx(self, settings: AppSettings) -> None:
@@ -87,7 +87,7 @@ class AudioHelper:
             self._sfx.setSource(QUrl.fromLocalFile(settings.sfx))
             self._sfx_out.setVolume(settings.sfx_volume / 100.0)
             self._sfx.play()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logging.getLogger(__name__).debug("音效播放失败", exc_info=True)
 
 
