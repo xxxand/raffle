@@ -33,7 +33,7 @@ class DrawError(ValueError):
 
 def display_compatible(mode: str, display: str, count: int = 1) -> bool:
     if mode == "random_groups":
-        return display in ("auto", "manual", "cards")
+        return display in ("auto", "manual")
     if display == "wheel":
         return mode == "single" or (mode in ("continuous", "group") and count == 1)
     return True

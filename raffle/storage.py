@@ -393,6 +393,29 @@ class Storage:
             deleted_at=row["deleted_at"],
         )
 
+    def import_draw_record(self, data: dict[str, Any]) -> int:
+        """从配置包恢复一条历史记录（保留原时间，不覆盖现有记录）。"""
+        cur = self.conn.execute(
+            "INSERT INTO draws(created_at, roster_id, roster_name, mode, rule, display, detail_json) "
+            "VALUES(?, NULL, ?, ?, ?, ?, ?)",
+            (
+                data.get("时间") or now_iso(),
+                data.get("名单") or "",
+                data.get("模式") or "single",
+                data.get("规则") or "norepeat",
+                data.get("展示方式") or "auto",
+                json.dumps(data.get("详情") or {}, ensure_ascii=False),
+            ),
+        )
+        draw_id = int(cur.lastrowid)
+        for idx, item in enumerate(data.get("结果") or []):
+            self.conn.execute(
+                "INSERT INTO draw_results(draw_id, name, group_name, draw_index) VALUES(?, ?, ?, ?)",
+                (draw_id, item.get("name", ""), item.get("group"), idx),
+            )
+        self.conn.commit()
+        return draw_id
+
     def list_draws(
         self,
         include_deleted: bool = False,
@@ -435,7 +458,7 @@ class Storage:
         sql = (
             "SELECT r.name AS name, COUNT(*) AS count, MAX(d.created_at) AS last_at "
             "FROM draw_results r JOIN draws d ON d.id=r.draw_id "
-            "WHERE d.deleted_at IS NULL"
+            "WHERE d.deleted_at IS NULL AND d.mode != 'random_groups'"
         )
         params: list[Any] = []
         if roster_id is not None:

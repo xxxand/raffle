@@ -114,6 +114,44 @@ def export_history(
     return path
 
 
+def export_roster(path: str | Path, roster, fmt: str | None = None) -> Path:
+    path = Path(path)
+    fmt = (fmt or path.suffix.lstrip(".")).lower()
+    rows = [
+        {"姓名": m.name, "分组": m.group_name or "", "原始内容": m.raw}
+        for m in roster.members
+    ]
+    fields = ["姓名", "分组", "原始内容"]
+    if fmt == "csv":
+        _write_csv(path, rows, fields)
+    elif fmt == "json":
+        path.write_text(
+            json.dumps(
+                {
+                    "name": roster.name,
+                    "members": [
+                        {"name": m.name, "group": m.group_name, "raw": m.raw}
+                        for m in roster.members
+                    ],
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    elif fmt == "txt":
+        lines = []
+        for row in rows:
+            prefix = f"[{row['分组']}] " if row["分组"] else ""
+            lines.append(prefix + row["姓名"])
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+    elif fmt in ("xlsx", "xlsm"):
+        _write_xlsx(path, rows, fields)
+    else:
+        raise ValueError(f"不支持的导出格式：{fmt}")
+    return path
+
+
 def export_stats(
     path: str | Path, rows: list[dict[str, Any]], fmt: str | None = None
 ) -> Path:
