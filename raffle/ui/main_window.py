@@ -30,6 +30,7 @@ from ..draw import (
     random_groups,
 )
 from ..models import AppSettings, Roster
+from ..scale import get_ui_scale, px
 from ..storage import Storage
 from .history_dialog import HistoryDialog, StatsDialog
 from .import_dialog import ImportDialog
@@ -138,13 +139,13 @@ class MainWindow(QMainWindow):
         panel.setObjectName("controlPanel")
         panel.setStyleSheet(
             "#controlPanel { background: #11162e; border-top: 1px solid #303b66; }"
-            "QLabel { color: #e6ecff; font-size: 14px; }"
-            "QPushButton { padding: 7px 14px; font-size: 14px; min-height: 26px; }"
-            "QComboBox, QSpinBox { font-size: 14px; min-height: 28px; padding: 2px 6px; }"
+            f"QLabel {{ color: #e6ecff; font-size: {px(14)}px; }}"
+            f"QPushButton {{ padding: {px(7)}px {px(14)}px; font-size: {px(14)}px; min-height: {px(26)}px; }}"
+            f"QComboBox, QSpinBox {{ font-size: {px(14)}px; min-height: {px(28)}px; padding: {px(2)}px {px(6)}px; }}"
         )
         panel_layout = QVBoxLayout(panel)
-        panel_layout.setContentsMargins(14, 10, 14, 10)
-        panel_layout.setSpacing(8)
+        panel_layout.setContentsMargins(px(14), px(10), px(14), px(10))
+        panel_layout.setSpacing(px(8))
 
         row1 = QHBoxLayout()
         row1.addWidget(QLabel("名单："))
@@ -211,7 +212,7 @@ class MainWindow(QMainWindow):
         self.start_btn.setObjectName("startButton")
         self.start_btn.setStyleSheet(
             "#startButton { background: #e6b422; color: #141414; font-weight: bold;"
-            " font-size: 17px; padding: 10px 28px; border-radius: 6px; }"
+            f" font-size: {px(17)}px; padding: {px(10)}px {px(28)}px; border-radius: 6px; }}"
             "#startButton:disabled { background: #5a5f73; color: #aab; }"
         )
         self.start_btn.clicked.connect(self.start_draw)
@@ -219,7 +220,7 @@ class MainWindow(QMainWindow):
 
         self.stop_btn = QPushButton("停止")
         self.stop_btn.setStyleSheet(
-            "QPushButton { background: #c0392b; color: white; font-weight: bold; padding: 10px 24px; }"
+            f"QPushButton {{ background: #c0392b; color: white; font-weight: bold; padding: {px(10)}px {px(24)}px; }}"
             "QPushButton:disabled { background: #555; color: #999; }"
         )
         self.stop_btn.setEnabled(False)
@@ -314,10 +315,11 @@ class MainWindow(QMainWindow):
         if screen is None:
             return 100, 100, 1280, 800
         avail = screen.availableGeometry()
-        width = min(self.settings.window_width, 1920, avail.width())
-        height = min(self.settings.window_height, 1080, avail.height())
-        width = max(min(width, avail.width()), min(800, avail.width()))
-        height = max(min(height, avail.height()), min(560, avail.height()))
+        scale = get_ui_scale()
+        width = min(round(self.settings.window_width * scale), 1920, avail.width())
+        height = min(round(self.settings.window_height * scale), 1080, avail.height())
+        width = max(min(width, avail.width()), min(round(800 * scale), avail.width()))
+        height = max(min(height, avail.height()), min(round(560 * scale), avail.height()))
         x = avail.x() + (avail.width() - width) // 2
         y = avail.y() + (avail.height() - height) // 2
         return x, y, width, height
@@ -361,6 +363,7 @@ class MainWindow(QMainWindow):
             self._show_message("请选择名单并点击“开始抽签”")
         else:
             self._show_message("设置已保存")
+        self._set_title()
 
     def _open_settings(self) -> None:
         dlg = SettingsDialog(self.storage, self)

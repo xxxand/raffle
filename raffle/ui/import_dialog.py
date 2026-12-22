@@ -30,6 +30,7 @@ from ..importers import (
     read_docx_text,
     read_text_file,
 )
+from ..scale import px
 from ..storage import Storage
 
 
@@ -58,7 +59,7 @@ class ImportDialog(QDialog):
         super().__init__(parent)
         self.storage = storage
         self.setWindowTitle("导入名单")
-        self.resize(860, 720)
+        self.resize(px(860), px(720))
         self._items = []
         self._unmatched = 0
 
@@ -173,7 +174,7 @@ class ImportDialog(QDialog):
         layout.addWidget(self.preview_label)
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
-        self.preview.setMaximumHeight(150)
+        self.preview.setMaximumHeight(px(150))
         layout.addWidget(self.preview)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)

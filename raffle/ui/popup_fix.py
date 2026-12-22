@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import sys
 
@@ -53,6 +54,11 @@ class ComboPopupFixer(QObject):
 def install_combo_popup_fix(app) -> ComboPopupFixer | None:
     if not is_wslg():
         return None
+    try:
+        if str(app.platformName()).startswith("wayland"):
+            return None
+    except Exception:
+        logging.getLogger(__name__).debug("读取平台名称失败", exc_info=True)
     fixer = ComboPopupFixer(app)
     app.installEventFilter(fixer)
     app._combo_popup_fixer = fixer  # 防止 Python 侧对象被回收

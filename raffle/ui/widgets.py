@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..models import AppSettings
+from ..scale import px
 
 _FONT_CACHE: dict[str, list[str]] = {}
 
@@ -71,7 +72,7 @@ def available_font_families() -> list[str]:
 def make_font(settings: AppSettings, size: int, bold: bool = False) -> QFont:
     font = QFont(settings.chinese_font)
     font.setFamilies([settings.english_font, settings.chinese_font, "Noto Serif CJK SC", "SimSun", "Songti SC", "serif"])
-    font.setPixelSize(max(8, int(size)))
+    font.setPixelSize(max(8, px(size)))
     font.setBold(bold)
     return font
 
@@ -87,15 +88,15 @@ class StageWidget(QWidget):
         self.title_label = QLabel(settings.title, self)
         self.title_label.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
         self.title_label.setStyleSheet("color: white; background: transparent;")
-        self.title_label.setMinimumHeight(84)
+        self.title_label.setMinimumHeight(px(84))
         self.content = QWidget(self)
         self.content.setStyleSheet("background: transparent;")
         self.content_layout = QVBoxLayout(self.content)
-        self.content_layout.setContentsMargins(24, 0, 24, 24)
-        self.content_layout.setSpacing(12)
+        self.content_layout.setContentsMargins(px(24), 0, px(24), px(24))
+        self.content_layout.setSpacing(px(12))
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 18, 24, 12)
-        layout.setSpacing(4)
+        layout.setContentsMargins(px(24), px(18), px(24), px(12))
+        layout.setSpacing(px(4))
         layout.addWidget(self.title_label)
         layout.addWidget(self.content, 1)
         self._current: QWidget | None = None
@@ -239,7 +240,7 @@ class WheelWidget(QWidget):
         self._timer.timeout.connect(self._tick)
         self._elapsed = 0.0
         self._duration = 2500.0
-        self.setMinimumSize(420, 380)
+        self.setMinimumSize(px(420), px(380))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def start_spin(self, names: Sequence[str], selected_index: int, duration_ms: int) -> None:
@@ -281,10 +282,10 @@ class WheelWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        size = min(w, h) - 28
+        size = min(w, h) - px(28)
         if size <= 20:
             return
-        cx, cy = w / 2, h / 2 + 8
+        cx, cy = w / 2, h / 2 + px(8)
         rect = QRectF(cx - size / 2, cy - size / 2, size, size)
         names = self._names or ["？"]
         n = len(names)
@@ -314,21 +315,21 @@ class WheelWidget(QWidget):
             p.setFont(font)
             p.setPen(QColor("white"))
             text = name if len(name) <= 12 else name[:11] + "…"
-            p.drawText(QRectF(-70, -18, 140, 36), Qt.AlignCenter, text)
+            p.drawText(QRectF(-px(70), -px(18), px(140), px(36)), Qt.AlignCenter, text)
             p.restore()
         # 外圈
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor("white"), 5))
+        p.setPen(QPen(QColor("white"), px(5)))
         p.drawEllipse(rect)
         # 中心
         p.setBrush(QColor(255, 255, 255))
         p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(cx, cy), 13, 13)
+        p.drawEllipse(QPointF(cx, cy), px(13), px(13))
         # 顶部指针
         pointer = QPolygonF([
-            QPointF(cx, cy - size / 2 - 2),
-            QPointF(cx - 16, cy - size / 2 - 32),
-            QPointF(cx + 16, cy - size / 2 - 32),
+            QPointF(cx, cy - size / 2 - px(2)),
+            QPointF(cx - px(16), cy - size / 2 - px(32)),
+            QPointF(cx + px(16), cy - size / 2 - px(32)),
         ])
         p.setBrush(QColor("#ffd166"))
         p.setPen(QPen(QColor("#222222"), 2))
@@ -354,7 +355,7 @@ class CardsWidget(QWidget):
         self._done = False
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(10)
+        self._layout.setSpacing(px(10))
         self.prompt = QLabel("", self)
         self.prompt.setAlignment(Qt.AlignCenter)
         self.prompt.setStyleSheet("color: white; background: transparent;")
@@ -363,7 +364,7 @@ class CardsWidget(QWidget):
         self.board = QWidget(self)
         self.board.setStyleSheet("background: transparent;")
         self._grid = QGridLayout(self.board)
-        self._grid.setSpacing(12)
+        self._grid.setSpacing(px(12))
         self._grid.setAlignment(Qt.AlignCenter)
         self._layout.addWidget(self.board, 1)
         self.actions = QHBoxLayout()
@@ -418,11 +419,11 @@ class CardsWidget(QWidget):
         cols = min(5, max(1, len(self._stacks)))
         for i, stack in enumerate(self._stacks):
             btn = QPushButton(f"第 {i + 1} 摞\n{len(stack)} 张")
-            btn.setMinimumSize(130, 100)
+            btn.setMinimumSize(px(130), px(100))
             btn.setFont(make_font(self.settings, 20, bold=True))
             btn.setStyleSheet(
                 "QPushButton { background: #1d3557; color: white; border: 3px solid #ffd166;"
-                " border-radius: 12px; padding: 8px; }"
+                f" border-radius: 12px; padding: {px(8)}px; }}"
                 "QPushButton:hover { background: #2a4d7a; }"
             )
             btn.clicked.connect(lambda _=False, idx=i: self._open_stack(idx))
@@ -439,7 +440,7 @@ class CardsWidget(QWidget):
         cols = min(8, max(1, math.ceil(math.sqrt(n * 1.6))))
         for i, name in enumerate(names):
             btn = QPushButton("?")
-            btn.setMinimumSize(96, 64)
+            btn.setMinimumSize(px(96), px(64))
             btn.setFont(make_font(self.settings, 24, bold=True))
             btn.setStyleSheet(self._card_style(False))
             btn.clicked.connect(lambda _=False, b=btn, nm=name: self._pick(b, nm))
@@ -449,11 +450,11 @@ class CardsWidget(QWidget):
         if revealed:
             return (
                 "QPushButton { background: #ffd166; color: #111111; border: 3px solid #fff3c4;"
-                " border-radius: 10px; padding: 6px; }"
+                f" border-radius: 10px; padding: {px(6)}px; }}"
             )
         return (
             "QPushButton { background: #16204f; color: #f4f4f4; border: 3px solid #7aa2e3;"
-            " border-radius: 10px; padding: 6px; font-size: 26px; }"
+            f" border-radius: 10px; padding: {px(6)}px; font-size: {px(26)}px; }}"
             "QPushButton:hover { background: #26377a; }"
         )
 
@@ -493,7 +494,7 @@ class CardsWidget(QWidget):
         cols = min(10, max(1, math.ceil(math.sqrt(len(names) * 1.8))))
         for i, name in enumerate(names):
             btn = QPushButton(name)
-            btn.setMinimumSize(86, 52)
+            btn.setMinimumSize(px(86), px(52))
             btn.setEnabled(False)
             btn.setFont(
                 make_font(
@@ -505,7 +506,7 @@ class CardsWidget(QWidget):
             else:
                 btn.setStyleSheet(
                     "QPushButton { background: #22305f; color: #dfe8ff; border: 2px solid #5470c6;"
-                    " border-radius: 8px; padding: 4px; }"
+                    f" border-radius: 8px; padding: {px(4)}px; }}"
                     "QPushButton:disabled { color: #dfe8ff; }"
                 )
             self._grid.addWidget(btn, i // cols, i % cols)

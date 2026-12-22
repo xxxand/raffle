@@ -45,9 +45,17 @@ def _detect_wslg_scale() -> float:
         return 1.0
 
 
-def _bootstrap_ui_scale() -> None:
+def _bootstrap_ui_scale() -> float:
+    """计算界面缩放并交给手动缩放模块，不设置 QT_SCALE_FACTOR。
+
+    WSLg 在 QT_SCALE_FACTOR 下会出现下拉框错位，因此改为等比放大字体、控件和窗口。
+    """
+    from .scale import set_ui_scale
     from .storage import default_data_dir
 
+    if "QT_SCALE_FACTOR" in os.environ:
+        set_ui_scale(1.0)
+        return 1.0
     cfg_path = default_data_dir() / "config.json"
     try:
         data = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -56,8 +64,8 @@ def _bootstrap_ui_scale() -> None:
         scale = 0.0
     if scale <= 0:
         scale = _detect_wslg_scale()
-    if abs(scale - 1.0) > 0.001 and "QT_SCALE_FACTOR" not in os.environ:
-        os.environ["QT_SCALE_FACTOR"] = f"{scale:.2f}".rstrip("0").rstrip(".")
+    set_ui_scale(scale)
+    return scale
 
 
 def _resource_dir() -> Path:
@@ -83,6 +91,7 @@ def main() -> int:
     from PySide6.QtWidgets import QApplication
 
     from . import APP_NAME
+    from .scale import get_ui_scale
     from .ui.main_window import MainWindow
     from .ui.popup_fix import install_combo_popup_fix
 
@@ -102,7 +111,7 @@ def main() -> int:
             "sans-serif",
         ]
     )
-    default_font.setPointSize(10)
+    default_font.setPointSizeF(10.0 * get_ui_scale())
     app.setFont(default_font)
     install_combo_popup_fix(app)
     _load_bundled_fonts()

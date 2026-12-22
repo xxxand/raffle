@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..draw import DISPLAY_LABELS, MODE_LABELS, RULE_LABELS
 from ..exporter import export_history, export_stats, export_winners
+from ..scale import px
 from ..storage import Storage
 
 
@@ -55,7 +56,7 @@ class HistoryDialog(QDialog):
         super().__init__(parent)
         self.storage = storage
         self.setWindowTitle("抽签记录")
-        self.resize(980, 620)
+        self.resize(px(980), px(620))
         layout = QVBoxLayout(self)
         row, self.roster_combo, self.start_check, self.start_edit, self.end_check, self.end_edit = (
             _make_filter_row(storage, self)
@@ -184,7 +185,7 @@ class StatsDialog(QDialog):
         super().__init__(parent)
         self.storage = storage
         self.setWindowTitle("抽签统计")
-        self.resize(680, 520)
+        self.resize(px(680), px(520))
         layout = QVBoxLayout(self)
         row, self.roster_combo, self.start_check, self.start_edit, self.end_check, self.end_edit = (
             _make_filter_row(storage, self)

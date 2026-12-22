@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..exporter import export_roster
+from ..scale import px
 from ..storage import Storage
 from .import_dialog import ImportDialog
 
@@ -68,7 +69,7 @@ class MemberEditorDialog(QDialog):
         self.storage = storage
         self.roster = roster
         self.setWindowTitle(f"编辑名单 - {roster.name}")
-        self.resize(640, 560)
+        self.resize(px(640), px(560))
         layout = QVBoxLayout(self)
         info = QLabel(f"共 {roster.member_count} 人。双击单元格编辑；分组名可留空。")
         layout.addWidget(info)
@@ -135,7 +136,7 @@ class TrashDialog(QDialog):
         super().__init__(parent)
         self.storage = storage
         self.setWindowTitle("回收站")
-        self.resize(720, 460)
+        self.resize(px(720), px(460))
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("以下为已删除的名单和抽签记录，可恢复。"))
         self.table = QTableWidget(0, 4)
@@ -205,7 +206,7 @@ class RosterManagerDialog(QDialog):
         super().__init__(parent)
         self.storage = storage
         self.setWindowTitle("名单管理")
-        self.resize(820, 540)
+        self.resize(px(820), px(540))
         layout = QVBoxLayout(self)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["名单名称", "人数", "分组数", "状态"])

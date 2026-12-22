@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from ..exporter import export_bundle, import_bundle
 from ..models import AppSettings
+from ..scale import px
 from ..storage import Storage
 from .widgets import available_font_families, load_font_file, make_font
 
@@ -79,7 +80,7 @@ class FontPreviewWidget(QWidget):
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
         self.settings = settings
-        self.setMinimumHeight(190)
+        self.setMinimumHeight(px(190))
 
     def set_settings(self, settings: AppSettings) -> None:
         self.settings = settings
@@ -126,7 +127,7 @@ class SettingsDialog(QDialog):
         self._font_files: dict[str, str | None] = {"chinese": None, "english": None}
         self._font_buttons: dict[str, QPushButton] = {}
         self.setWindowTitle("设置")
-        self.resize(760, 820)
+        self.resize(px(760), px(820))
         outer = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
