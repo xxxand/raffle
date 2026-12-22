@@ -345,13 +345,14 @@ class CardsWidget(QWidget):
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
         self.settings = settings
-        self._all_names: list[str] = []
-        self._remaining: list[str] = []
+        self._all_cards: list[tuple[int, str]] = []
+        self._remaining: list[tuple[int, str]] = []
         self._selected: list[str] = []
+        self._selected_cards: set[int] = set()
         self._need = 1
         self._stacked = False
-        self._stacks: list[list[str]] = []
-        self._active: list[str] | None = None
+        self._stacks: list[list[tuple[int, str]]] = []
+        self._active: list[tuple[int, str]] | None = None
         self._done = False
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
@@ -377,12 +378,13 @@ class CardsWidget(QWidget):
         self._layout.addLayout(self.actions)
 
     def start(self, names: Sequence[str], need: int) -> None:
-        self._all_names = list(names)
-        self._remaining = list(names)
+        self._all_cards = list(enumerate(names))
+        self._remaining = list(self._all_cards)
         self._selected = []
+        self._selected_cards = set()
         self._need = max(1, int(need))
         self._done = False
-        self._stacked = len(self._all_names) > 20
+        self._stacked = len(self._all_cards) > 20
         self.show_all_btn.setVisible(False)
         self._shuffle_remaining()
         if self._stacked:
@@ -433,17 +435,19 @@ class CardsWidget(QWidget):
         self._active = self._stacks[idx]
         self._build_card_board(self._active, f"第 {idx + 1} 摞：请选择一张牌")
 
-    def _build_card_board(self, names: list[str], prompt: str) -> None:
+    def _build_card_board(self, cards: list[tuple[int, str]], prompt: str) -> None:
         self._clear_board()
         self.prompt.setText(prompt)
-        n = len(names)
+        n = len(cards)
         cols = min(8, max(1, math.ceil(math.sqrt(n * 1.6))))
-        for i, name in enumerate(names):
+        for i, (card_id, name) in enumerate(cards):
             btn = QPushButton("?")
             btn.setMinimumSize(px(96), px(64))
             btn.setFont(make_font(self.settings, 24, bold=True))
             btn.setStyleSheet(self._card_style(False))
-            btn.clicked.connect(lambda _=False, b=btn, nm=name: self._pick(b, nm))
+            btn.clicked.connect(
+                lambda _=False, b=btn, cid=card_id, nm=name: self._pick(b, cid, nm)
+            )
             self._grid.addWidget(btn, i // cols, i % cols)
 
     def _card_style(self, revealed: bool) -> str:
@@ -458,16 +462,16 @@ class CardsWidget(QWidget):
             "QPushButton:hover { background: #26377a; }"
         )
 
-    def _pick(self, btn: QPushButton, name: str) -> None:
-        if self._done or name in self._selected:
+    def _pick(self, btn: QPushButton, card_id: int, name: str) -> None:
+        if self._done or card_id in self._selected_cards:
             return
         btn.setText(name)
         btn.setFont(make_font(self.settings, 20, bold=self.settings.name_bold))
         btn.setEnabled(False)
         btn.setStyleSheet(self._card_style(True))
         self._selected.append(name)
-        if name in self._remaining:
-            self._remaining.remove(name)
+        self._selected_cards.add(card_id)
+        self._remaining = [card for card in self._remaining if card[0] != card_id]
         if len(self._selected) >= self._need:
             self._finish()
             return
@@ -489,19 +493,19 @@ class CardsWidget(QWidget):
     def show_all_cards(self) -> None:
         """展示全部候选人的牌面，并高亮抽中者。"""
         self._clear_board()
-        names = list(self._all_names)
-        selected = set(self._selected)
-        cols = min(10, max(1, math.ceil(math.sqrt(len(names) * 1.8))))
-        for i, name in enumerate(names):
+        cols = min(10, max(1, math.ceil(math.sqrt(len(self._all_cards) * 1.8))))
+        for i, (card_id, name) in enumerate(self._all_cards):
             btn = QPushButton(name)
             btn.setMinimumSize(px(86), px(52))
             btn.setEnabled(False)
             btn.setFont(
                 make_font(
-                    self.settings, 14, bold=(name in selected) or self.settings.name_bold
+                    self.settings,
+                    14,
+                    bold=(card_id in self._selected_cards) or self.settings.name_bold,
                 )
             )
-            if name in selected:
+            if card_id in self._selected_cards:
                 btn.setStyleSheet(self._card_style(True))
             else:
                 btn.setStyleSheet(

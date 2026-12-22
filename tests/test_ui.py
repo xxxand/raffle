@@ -106,6 +106,30 @@ def test_cards_flow_and_reveal_all(setup):
     assert len(s.list_draws()) == 1
 
 
+def test_cards_allow_selecting_duplicate_names(qapp):
+    cards = CardsWidget(AppSettings())
+    results = []
+    cards.finished.connect(results.append)
+    cards.start(["同名", "同名", "其他人"], 2)
+    buttons = _grid_buttons(cards)
+    duplicate_indexes = [
+        index for index, (_, name) in enumerate(cards._active) if name == "同名"
+    ]
+
+    for index in duplicate_indexes:
+        buttons[index].click()
+
+    assert results == [["同名", "同名"]]
+    cards.show_all_cards()
+    highlighted = sum(
+        button.styleSheet() == cards._card_style(True)
+        for button in _grid_buttons(cards)
+    )
+    assert highlighted == 2
+    cards.deleteLater()
+    qapp.processEvents()
+
+
 def test_random_groups_and_group_mode(setup):
     s, _ = setup
     w = MainWindow(s)
