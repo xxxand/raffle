@@ -210,6 +210,13 @@ def _safe_json(text: str) -> Any:
 
 # ---------- 完整配置打包 ----------
 BUNDLE_VERSION = 1
+BUNDLE_RESOURCE_KEYS = (
+    "background_image",
+    "music",
+    "sfx",
+    "chinese_font_file",
+    "english_font_file",
+)
 
 
 def export_bundle(
@@ -228,7 +235,7 @@ def export_bundle(
     cfg = settings.to_dict()
     resources: dict[str, dict[str, str]] = {}
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for key in ("background_image", "music", "sfx"):
+        for key in BUNDLE_RESOURCE_KEYS:
             src = cfg.get(key)
             if not src:
                 continue
@@ -277,7 +284,7 @@ def import_bundle(path: str | Path, data_dir: str | Path) -> tuple[AppSettings, 
         restored: dict[str, Any] = {"resources": [], "has_rosters": "rosters.json" in names,
                                      "has_history": "history.json" in names}
         resources = manifest.get("resources", {})
-        for key in ("background_image", "music", "sfx"):
+        for key in BUNDLE_RESOURCE_KEYS:
             info = resources.get(key)
             if not info:
                 continue
@@ -288,7 +295,6 @@ def import_bundle(path: str | Path, data_dir: str | Path) -> tuple[AppSettings, 
             if arcname not in names:
                 continue
             suffix = Path(arcname).suffix.lower()
-            filename = f"{key}_{abs(hash(info.get('original', key + suffix))) & 0xFFFFFF:x}{suffix}"
             # 用稳定前缀代替随机，避免导入资源后路径不可预测；每次覆盖同名文件
             filename = f"imported_{key}{suffix}"
             target = out_assets / filename

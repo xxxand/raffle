@@ -3,11 +3,20 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Sequence
+from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QRectF, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, QRectF, QTimer, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+)
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
@@ -19,6 +28,44 @@ from PySide6.QtWidgets import (
 )
 
 from ..models import AppSettings
+
+_FONT_CACHE: dict[str, list[str]] = {}
+
+
+def load_font_file(path: str | Path) -> list[str]:
+    """加载字体文件并返回字体族名称列表；失败返回空列表。"""
+    resolved = Path(path).expanduser().resolve()
+    p = str(resolved)
+    try:
+        mtime = resolved.stat().st_mtime_ns
+    except OSError:
+        mtime = 0
+    key = f"{p}:{mtime}"
+    if key in _FONT_CACHE:
+        return list(_FONT_CACHE[key])
+    families: list[str] = []
+    if resolved.is_file():
+        try:
+            font_id = QFontDatabase.addApplicationFont(p)
+            if font_id != -1:
+                families = list(QFontDatabase.applicationFontFamilies(font_id))
+        except Exception:  # noqa: BLE001
+            families = []
+    _FONT_CACHE[key] = families
+    return families
+
+
+def load_settings_fonts(settings: AppSettings) -> None:
+    for path in (settings.chinese_font_file, settings.english_font_file):
+        if path:
+            load_font_file(path)
+
+
+def available_font_families() -> list[str]:
+    try:
+        return sorted(set(QFontDatabase.families()))
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def make_font(settings: AppSettings, size: int, bold: bool = False) -> QFont:

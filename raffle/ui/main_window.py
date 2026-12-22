@@ -35,7 +35,15 @@ from .history_dialog import HistoryDialog, StatsDialog
 from .import_dialog import ImportDialog
 from .roster_dialogs import RosterManagerDialog, TrashDialog
 from .settings_dialog import SettingsDialog
-from .widgets import CardsWidget, ResultLabel, RollWidget, StageWidget, WheelWidget, make_font
+from .widgets import (
+    CardsWidget,
+    ResultLabel,
+    RollWidget,
+    StageWidget,
+    WheelWidget,
+    load_settings_fonts,
+    make_font,
+)
 
 
 class AudioHelper:
@@ -338,6 +346,7 @@ class MainWindow(QMainWindow):
 
     # ---------------- settings & audio ----------------
     def _apply_settings(self, initial: bool = False) -> None:
+        load_settings_fonts(self.settings)
         self.stage.update_settings(self.settings)
         self.stage.title_label.setFont(
             make_font(

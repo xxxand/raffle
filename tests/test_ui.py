@@ -163,6 +163,28 @@ def test_display_options_filtered_by_mode(setup):
     assert keys == ["auto", "manual"]
 
 
+def test_settings_dialog_preview_and_font_choices(setup):
+    s, _ = setup
+    from raffle.ui.settings_dialog import SettingsDialog
+
+    dlg = SettingsDialog(s)
+    assert dlg.chinese_font.isEditable() and dlg.english_font.isEditable()
+    assert dlg.chinese_font.currentText() == "Noto Serif CJK SC"
+    assert dlg.english_font.currentText() == "Lora"
+    dlg.title_edit.setText("年会抽奖")
+    dlg.title_bold.setChecked(False)
+    dlg.name_bold.setChecked(True)
+    dlg.name_size.setValue(96)
+    QTest.qWait(20)
+    assert dlg.preview.settings.title == "年会抽奖"
+    assert dlg.preview.settings.title_bold is False
+    assert dlg.preview.settings.name_bold is True
+    assert dlg.preview.settings.name_font_size == 96
+    # 渲染预览不报错
+    dlg.preview.grab()
+    dlg.close()
+
+
 def test_wheel_widget_finishes(qapp):
     settings = AppSettings()
     wheel = WheelWidget(settings)

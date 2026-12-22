@@ -285,7 +285,14 @@ def test_exports_and_bundle(tmp_path: Path):
 
     bg = tmp_path / "bg.png"
     bg.write_bytes(b"fake-png-data")
-    settings = AppSettings(title="测试配置", background_image=str(bg), auto_duration=1.5)
+    font_file = tmp_path / "custom.ttf"
+    font_file.write_bytes(b"fake-font-data")
+    settings = AppSettings(
+        title="测试配置",
+        background_image=str(bg),
+        chinese_font_file=str(font_file),
+        auto_duration=1.5,
+    )
     bundle = tmp_path / "bundle.zip"
     export_bundle(
         bundle,
@@ -297,14 +304,18 @@ def test_exports_and_bundle(tmp_path: Path):
     with zipfile.ZipFile(bundle) as zf:
         assert "manifest.json" in zf.namelist()
         assert "assets/background_image.png" in zf.namelist()
+        assert "assets/chinese_font_file.ttf" in zf.namelist()
         manifest = json.loads(zf.read("manifest.json"))
         assert manifest["settings"]["background_image"] == "assets/background_image.png"
+        assert manifest["settings"]["chinese_font_file"] == "assets/chinese_font_file.ttf"
 
     restored_dir = tmp_path / "restored"
     loaded_settings, restored = import_bundle(bundle, restored_dir)
     assert loaded_settings.title == "测试配置"
     assert Path(loaded_settings.background_image).exists()
     assert Path(loaded_settings.background_image).read_bytes() == b"fake-png-data"
+    assert Path(loaded_settings.chinese_font_file).exists()
+    assert Path(loaded_settings.chinese_font_file).read_bytes() == b"fake-font-data"
     assert restored["has_rosters"] and restored["has_history"]
     assert len(restored["rosters"]) == 1
     assert restored["rosters"][0]["name"] == "名单"

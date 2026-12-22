@@ -70,6 +70,8 @@ class AppSettings:
     wheel_duration: float = 2.5
     chinese_font: str = "Noto Serif CJK SC"
     english_font: str = "Lora"
+    chinese_font_file: str | None = None
+    english_font_file: str | None = None
     title_font_size: int = 36
     title_bold: bool = True
     name_font_size: int = 84

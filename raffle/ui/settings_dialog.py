@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
 
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -23,6 +28,7 @@ from PySide6.QtWidgets import (
 from ..exporter import export_bundle, import_bundle
 from ..models import AppSettings
 from ..storage import Storage
+from .widgets import available_font_families, load_font_file, make_font
 
 
 def bundle_rosters(storage: Storage) -> list[dict]:
@@ -67,12 +73,60 @@ def _json(text: str):
         return {}
 
 
+class FontPreviewWidget(QWidget):
+    """按当前字体、字号、加粗与背景色绘制效果预览（字号按预览框等比缩小）。"""
+
+    def __init__(self, settings: AppSettings, parent=None):
+        super().__init__(parent)
+        self.settings = settings
+        self.setMinimumHeight(190)
+
+    def set_settings(self, settings: AppSettings) -> None:
+        self.settings = settings
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r, g, b = self.settings.background_color
+        p.fillRect(self.rect(), QColor(r, g, b))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 35))
+        p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 6, 6)
+        h = self.height()
+        title_size = min(self.settings.title_font_size, 34)
+        name_size = min(self.settings.name_font_size, 48)
+        p.setPen(QColor("white"))
+        p.setFont(make_font(self.settings, title_size, bold=self.settings.title_bold))
+        p.drawText(
+            QRectF(12, 12, self.width() - 24, h * 0.32),
+            Qt.AlignHCenter | Qt.AlignVCenter,
+            self.settings.title or "抽签助手",
+        )
+        p.setFont(make_font(self.settings, name_size, bold=self.settings.name_bold))
+        p.drawText(
+            QRectF(12, h * 0.34, self.width() - 24, h * 0.46),
+            Qt.AlignCenter | Qt.TextWordWrap,
+            "张三 李四 王五\nLora 2026",
+        )
+        p.setPen(QColor(200, 210, 235))
+        p.setFont(make_font(self.settings, 12))
+        p.drawText(
+            QRectF(10, h - 26, self.width() - 20, 20),
+            Qt.AlignHCenter | Qt.AlignVCenter,
+            "预览（字号已按比例缩小显示）",
+        )
+        p.end()
+
+
 class SettingsDialog(QDialog):
     def __init__(self, storage: Storage, parent=None):
         super().__init__(parent)
         self.storage = storage
+        self._font_files: dict[str, str | None] = {"chinese": None, "english": None}
+        self._font_buttons: dict[str, QPushButton] = {}
         self.setWindowTitle("设置")
-        self.resize(720, 700)
+        self.resize(760, 820)
         outer = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -118,10 +172,10 @@ class SettingsDialog(QDialog):
         self.wheel_duration.setSuffix(" 秒")
         form.addRow("转盘旋转时长：", self.wheel_duration)
 
-        self.chinese_font = QLineEdit()
-        form.addRow("中文字体：", self.chinese_font)
-        self.english_font = QLineEdit()
-        form.addRow("英文字体：", self.english_font)
+        self.chinese_font = self._font_row(form, "中文字体：", "chinese")
+        self.chinese_font.setToolTip("中文及未在英文字体中出现的字符使用该字体；可选已有字体或导入字体文件")
+        self.english_font = self._font_row(form, "英文字体：", "english")
+        self.english_font.setToolTip("英文与数字优先使用该字体；可选已有字体或导入字体文件")
         self.title_size = QSpinBox()
         self.title_size.setRange(16, 120)
         form.addRow("标题字号（像素）：", self.title_size)
@@ -132,6 +186,9 @@ class SettingsDialog(QDialog):
         form.addRow("姓名字号（像素）：", self.name_size)
         self.name_bold = QCheckBox("姓名加粗")
         form.addRow("", self.name_bold)
+
+        self.preview = FontPreviewWidget(AppSettings(), self)
+        form.addRow("效果预览：", self.preview)
 
         self.win_w = QSpinBox()
         self.win_w.setRange(640, 3840)
@@ -148,7 +205,7 @@ class SettingsDialog(QDialog):
         bundle_row.addWidget(exp)
         bundle_row.addWidget(imp)
         form.addRow("备份与迁移：", bundle_row)
-        form.addRow(QLabel("默认背景 RGB(4, 5, 95)；中文字体默认思源宋体，英文默认 Lora。"))
+        form.addRow(QLabel("默认背景 RGB(4, 5, 95)；中文字体默认思源宋体，英文默认 Lora。中英文字体分别生效。"))
 
         box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         box.button(QDialogButtonBox.Ok).setText("保存")
@@ -159,6 +216,76 @@ class SettingsDialog(QDialog):
 
         self._color = [4, 5, 95]
         self._load(self.storage.load_settings())
+        self._connect_preview()
+
+    def _font_row(self, form: QFormLayout, label: str, role: str) -> QComboBox:
+        row = QHBoxLayout()
+        combo = QComboBox()
+        combo.setEditable(True)
+        combo.setInsertPolicy(QComboBox.NoInsert)
+        combo.setMinimumWidth(240)
+        self._add_families(combo, available_font_families())
+        btn = QPushButton("导入字体文件…")
+        btn.clicked.connect(lambda: self._import_font(role))
+        row.addWidget(combo, 1)
+        row.addWidget(btn)
+        form.addRow(label, row)
+        self._font_buttons[role] = btn
+        return combo
+
+    @staticmethod
+    def _add_families(combo: QComboBox, families: list[str]) -> None:
+        existing = {combo.itemText(i) for i in range(combo.count())}
+        for family in families:
+            if family not in existing:
+                combo.addItem(family)
+
+    def _import_font(self, role: str) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择字体文件",
+            "",
+            "字体文件 (*.ttf *.otf *.ttc);;所有文件 (*)",
+        )
+        if not path:
+            return
+        suffix = Path(path).suffix.lower() or ".ttf"
+        target_dir = Path(self.storage.data_dir) / "assets" / "fonts"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dest = target_dir / f"imported_{role}{suffix}"
+        try:
+            shutil.copy2(path, dest)
+        except OSError as exc:
+            QMessageBox.warning(self, "导入失败", f"无法复制字体文件：\n{exc}")
+            return
+        families = load_font_file(dest)
+        if not families:
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+            QMessageBox.warning(self, "导入失败", "无法识别该字体文件，请确认是有效的 .ttf / .otf / .ttc 字体。")
+            return
+        combo = self.chinese_font if role == "chinese" else self.english_font
+        self._add_families(combo, families)
+        combo.setCurrentText(families[0])
+        self._font_files[role] = str(dest)
+        self._font_buttons[role].setToolTip(f"已导入字体文件：{dest.name}（字体族：{families[0]}）")
+        self._refresh_preview()
+
+    def _connect_preview(self) -> None:
+        self.title_edit.textChanged.connect(self._refresh_preview)
+        self.chinese_font.currentTextChanged.connect(self._refresh_preview)
+        self.english_font.currentTextChanged.connect(self._refresh_preview)
+        self.title_size.valueChanged.connect(self._refresh_preview)
+        self.title_bold.toggled.connect(self._refresh_preview)
+        self.name_size.valueChanged.connect(self._refresh_preview)
+        self.name_bold.toggled.connect(self._refresh_preview)
+        self._refresh_preview()
+
+    def _refresh_preview(self) -> None:
+        if hasattr(self, "preview"):
+            self.preview.set_settings(self.settings_from_form())
 
     def _path_row(self, form: QFormLayout, label: str, filters: str, title: str) -> QLineEdit:
         row = QHBoxLayout()
@@ -191,8 +318,17 @@ class SettingsDialog(QDialog):
         self.sfx_volume.setValue(s.sfx_volume)
         self.auto_duration.setValue(s.auto_duration)
         self.wheel_duration.setValue(s.wheel_duration)
-        self.chinese_font.setText(s.chinese_font)
-        self.english_font.setText(s.english_font)
+        for role, file_path, combo, family in (
+            ("chinese", s.chinese_font_file, self.chinese_font, s.chinese_font),
+            ("english", s.english_font_file, self.english_font, s.english_font),
+        ):
+            self._font_files[role] = file_path or None
+            if file_path:
+                families = load_font_file(file_path)
+                if families:
+                    self._add_families(combo, families)
+                self._font_buttons[role].setToolTip(f"已导入字体文件：{Path(file_path).name}")
+            combo.setCurrentText(family)
         self.title_size.setValue(s.title_font_size)
         self.title_bold.setChecked(s.title_bold)
         self.name_size.setValue(s.name_font_size)
@@ -215,6 +351,7 @@ class SettingsDialog(QDialog):
         if color.isValid():
             self._color = [color.red(), color.green(), color.blue()]
             self._update_color_ui()
+            self._refresh_preview()
 
     def settings_from_form(self) -> AppSettings:
         base = self.storage.load_settings()
@@ -230,8 +367,10 @@ class SettingsDialog(QDialog):
                 "sfx_volume": self.sfx_volume.value(),
                 "auto_duration": self.auto_duration.value(),
                 "wheel_duration": self.wheel_duration.value(),
-                "chinese_font": self.chinese_font.text().strip() or "Noto Serif CJK SC",
-                "english_font": self.english_font.text().strip() or "Lora",
+                "chinese_font": self.chinese_font.currentText().strip() or "Noto Serif CJK SC",
+                "english_font": self.english_font.currentText().strip() or "Lora",
+                "chinese_font_file": self._font_files["chinese"],
+                "english_font_file": self._font_files["english"],
                 "title_font_size": self.title_size.value(),
                 "title_bold": self.title_bold.isChecked(),
                 "name_font_size": self.name_size.value(),
