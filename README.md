@@ -102,6 +102,21 @@ bash build_linux.sh
 
 打包使用 PyInstaller，`assets/` 会一并打入。可选字体放在 `assets/fonts/` 即可在启动时自动加载；字体文件较大，请按需放入并遵守字体授权。Windows 的 `.exe` 与 macOS 的 `.app` 需分别在对应系统上构建。
 
+## GitHub Actions 手动构建
+
+仓库包含 `.github/workflows/build.yml`，仅支持手动触发：
+
+1. 打开 GitHub 仓库的 **Actions** 页面。
+2. 选择 **Manual Build**。
+3. 点击 **Run workflow**，选择分支后运行。
+
+构建完成后，在该次运行的 Artifacts 中下载：
+
+- `raffle-windows`：Windows 单文件 `抽签助手.exe`
+- `raffle-macos`：macOS 应用压缩包 `raffle-macos.zip`
+
+工作流会先运行测试，再分别在 `windows-latest` 和 `macos-latest` 上打包。
+
 ## 目录结构
 
 ```
