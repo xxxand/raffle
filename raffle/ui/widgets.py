@@ -72,7 +72,6 @@ class StageWidget(QWidget):
             self._current.setParent(None)
             self._current.deleteLater()
         self._current = widget
-        widget.setStyleSheet("background: transparent;")
         self.content_layout.addWidget(widget, 1)
 
     def paintEvent(self, event) -> None:
