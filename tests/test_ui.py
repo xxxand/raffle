@@ -6,7 +6,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -201,6 +201,18 @@ def test_in_window_combo_dropdown(setup):
     assert geo.right() <= w.width() and geo.bottom() <= w.height()
     item = overlay.list.item(1)
     rect = overlay.list.visualItemRect(item)
+    click_global = overlay.list.viewport().mapToGlobal(rect.center())
+
+    class _FakeMouse:
+        def type(self):
+            return QEvent.Type.MouseButtonPress
+
+        def globalPosition(self):
+            return QPointF(click_global)
+
+    # 平台事件先到 QWindow 时，不应把列表内部点击误判为“点击外部”而收起
+    overlay.eventFilter(w.windowHandle(), _FakeMouse())
+    assert overlay.isVisible()
     QTest.mouseClick(overlay.list.viewport(), Qt.LeftButton, pos=rect.center())
     QTest.qWait(30)
     assert combo.currentData() == "multi"

@@ -54,7 +54,7 @@ class _ComboOverlay(QFrame):
             "QListWidget::item:disabled { color: #999999; }"
         )
         layout.addWidget(self.list)
-        self.list.itemClicked.connect(self._choose_row)
+        self.list.itemPressed.connect(self._choose_row)
         self.list.itemActivated.connect(self._choose_row)
         self.list.itemEntered.connect(self._hover_row)
         self.list.chosen.connect(self._choose_row)
@@ -141,21 +141,42 @@ class _ComboOverlay(QFrame):
         if self.isVisible():
             self.open_popup()
 
+    def _widget_for_pointer_event(self, obj, event) -> QWidget | None:
+        """平台鼠标事件可能先发给 QWindow，用全局坐标命中真实控件再判断内外。"""
+        try:
+            if hasattr(event, "globalPosition"):
+                pos = event.globalPosition().toPoint()
+                widget = QApplication.widgetAt(pos)
+                if widget is not None:
+                    return widget
+            if hasattr(event, "position") and isinstance(obj, QWidget):
+                pos = event.position().toPoint()
+                widget = QApplication.widgetAt(obj.mapToGlobal(pos))
+                if widget is not None:
+                    return widget
+        except (AttributeError, RuntimeError):
+            pass
+        return obj if isinstance(obj, QWidget) else None
+
+    def _contains_widget(self, widget: QWidget | None) -> bool:
+        if widget is None:
+            return False
+        return (
+            widget is self
+            or self.isAncestorOf(widget)
+            or widget is self.combo
+            or self.combo.isAncestorOf(widget)
+        )
+
     def eventFilter(self, obj, event) -> bool:
         if not self.isVisible():
             return False
         etype = event.type()
-        if etype in (QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin):
-            if isinstance(obj, QWidget) and (obj is self or self.isAncestorOf(obj)):
-                return False
-            if isinstance(obj, QWidget) and (
-                obj is self.combo or self.combo.isAncestorOf(obj)
-            ):
+        if etype in (QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin, QEvent.Type.Wheel):
+            widget = self._widget_for_pointer_event(obj, event)
+            if self._contains_widget(widget):
                 return False
             self.hide_popup()
-        elif etype == QEvent.Type.Wheel:
-            if not (isinstance(obj, QWidget) and (obj is self or self.isAncestorOf(obj))):
-                self.hide_popup()
         elif etype in (QEvent.Type.WindowDeactivate, QEvent.Type.Hide) and obj is self.combo.window():
             self.hide_popup()
         return False
