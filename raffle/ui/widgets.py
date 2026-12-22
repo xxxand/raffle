@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import math
 import random
-from typing import Sequence
+from collections.abc import Sequence
+from typing import ClassVar
 
-from PySide6.QtCore import QEasingCurve, QRectF, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QBrush
+from PySide6.QtCore import QRectF, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import (
     QGridLayout,
@@ -172,7 +173,7 @@ class WheelWidget(QWidget):
 
     finished = Signal()
 
-    PALETTE = [
+    PALETTE: ClassVar[list[str]] = [
         "#e63946", "#f4a261", "#2a9d8f", "#457b9d", "#8338ec",
         "#ffbe0b", "#fb5607", "#3a86ff", "#06d6a0", "#ef476f",
     ]

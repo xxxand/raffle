@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt, QUrl
-from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QColor
+from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -29,7 +29,6 @@ from ..draw import (
     draw_members,
     random_groups,
 )
-from ..exporter import export_winners
 from ..models import AppSettings, Roster
 from ..storage import Storage
 from .history_dialog import HistoryDialog, StatsDialog
@@ -70,7 +69,7 @@ class AudioHelper:
             elif self._music is not None:
                 self._music.stop()
         except Exception:  # noqa: BLE001
-            pass
+            logging.getLogger(__name__).debug("背景音乐播放失败", exc_info=True)
 
     def play_sfx(self, settings: AppSettings) -> None:
         if not self._backends_ok or not settings.sfx:
@@ -89,7 +88,7 @@ class AudioHelper:
             self._sfx_out.setVolume(settings.sfx_volume / 100.0)
             self._sfx.play()
         except Exception:  # noqa: BLE001
-            pass
+            logging.getLogger(__name__).debug("音效播放失败", exc_info=True)
 
 
 class MainWindow(QMainWindow):
@@ -704,7 +703,6 @@ class MainWindow(QMainWindow):
             results = self._make_results_from_members(picked)
             pending["precomputed"] = results
             names = [m.name for m in pending["population"]]
-            selected_name = picked[0].name
             # 使用对象身份定位索引，避免同名重复项定位错误
             idx = next(i for i, m in enumerate(pending["population"]) if m is picked[0])
             widget = WheelWidget(self.settings)
@@ -775,7 +773,6 @@ class MainWindow(QMainWindow):
         pending = self.pending
         if not pending:
             return
-        roster = pending["roster"]
         member_by_name = {}
         for m in pending["population"]:
             member_by_name.setdefault(m.name, m)

@@ -207,7 +207,7 @@ def test_storage_draw_history_stats_and_restore(tmp_path: Path):
     s.replace_members(rid, [("甲", "甲", None), ("乙", "乙", None)])
     roster = s.get_roster(rid)
     d1 = s.add_draw(roster, "single", "norepeat", "auto", [{"name": "甲", "group": None}])
-    d2 = s.add_draw(
+    s.add_draw(
         roster,
         "random_groups",
         "norepeat",

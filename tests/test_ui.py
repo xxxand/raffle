@@ -48,7 +48,7 @@ def _grid_buttons(widget):
 
 
 def test_auto_single_draw_and_norepeat(setup):
-    s, rid = setup
+    s, _ = setup
     w = MainWindow(s)
     w.show()
     _select(w.mode_combo, "single")

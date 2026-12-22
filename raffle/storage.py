@@ -9,7 +9,8 @@ import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 from .models import AppSettings, DrawRecord, Group, Member, Roster
 
@@ -215,24 +216,20 @@ class Storage:
         self.conn.execute("DELETE FROM members WHERE roster_id=?", (roster_id,))
         self.conn.execute("DELETE FROM groups WHERE roster_id=?", (roster_id,))
         new_group_map: dict[str, int] = {}
-        group_pos = 0
-        pos = 0
-        for name, raw, group_name in items:
+        for pos, (name, raw, group_name) in enumerate(items):
             gid = None
             if group_name:
                 if group_name not in new_group_map:
                     cur = self.conn.execute(
                         "INSERT INTO groups(roster_id, name, position) VALUES(?, ?, ?)",
-                        (roster_id, group_name, group_pos),
+                        (roster_id, group_name, len(new_group_map)),
                     )
                     new_group_map[group_name] = int(cur.lastrowid)
-                    group_pos += 1
                 gid = new_group_map[group_name]
             self.conn.execute(
                 "INSERT INTO members(roster_id, group_id, name, raw, position) VALUES(?, ?, ?, ?, ?)",
                 (roster_id, gid, name, raw, pos),
             )
-            pos += 1
         self.conn.execute(
             "UPDATE rosters SET updated_at=? WHERE id=?", (now_iso(), roster_id)
         )

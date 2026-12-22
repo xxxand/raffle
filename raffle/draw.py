@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import random
 import secrets
-from typing import Iterable, Sequence
+from collections.abc import Iterable, Sequence
 
 _rng = random.SystemRandom()
 

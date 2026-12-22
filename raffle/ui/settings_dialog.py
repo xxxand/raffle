@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from pathlib import Path
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QColorDialog,
     QDialog,
@@ -269,40 +267,38 @@ class SettingsDialog(QDialog):
             return
         self._load(settings)
         added_rosters = 0
-        if restored.get("rosters"):
-            if QMessageBox.question(
-                self,
-                "恢复名单",
-                f"配置包中包含 {len(restored['rosters'])} 套名单，要一并导入吗？\n"
-                "将以新名单形式添加，不会覆盖现有名单。",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.Yes,
-            ) == QMessageBox.Yes:
-                for item in restored["rosters"]:
-                    name = item.get("name") or "导入名单"
-                    rid = self.storage.create_roster(f"{name}（配置包导入）")
-                    members = item.get("members") or []
-                    self.storage.replace_members(
-                        rid,
-                        [
-                            (m.get("name", ""), m.get("raw", m.get("name", "")), m.get("group"))
-                            for m in members
-                            if m.get("name")
-                        ],
-                    )
-                    added_rosters += 1
+        if restored.get("rosters") and QMessageBox.question(
+            self,
+            "恢复名单",
+            f"配置包中包含 {len(restored['rosters'])} 套名单，要一并导入吗？\n"
+            "将以新名单形式添加，不会覆盖现有名单。",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        ) == QMessageBox.Yes:
+            for item in restored["rosters"]:
+                name = item.get("name") or "导入名单"
+                rid = self.storage.create_roster(f"{name}（配置包导入）")
+                members = item.get("members") or []
+                self.storage.replace_members(
+                    rid,
+                    [
+                        (m.get("name", ""), m.get("raw", m.get("name", "")), m.get("group"))
+                        for m in members
+                        if m.get("name")
+                    ],
+                )
+                added_rosters += 1
         added_history = 0
-        if restored.get("history"):
-            if QMessageBox.question(
-                self,
-                "恢复历史",
-                f"配置包中包含 {len(restored['history'])} 条抽签记录，要一并导入吗？",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.Yes,
-            ) == QMessageBox.Yes:
-                for rec in restored["history"]:
-                    self.storage.import_draw_record(rec)
-                    added_history += 1
+        if restored.get("history") and QMessageBox.question(
+            self,
+            "恢复历史",
+            f"配置包中包含 {len(restored['history'])} 条抽签记录，要一并导入吗？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        ) == QMessageBox.Yes:
+            for rec in restored["history"]:
+                self.storage.import_draw_record(rec)
+                added_history += 1
         QMessageBox.information(
             self,
             "导入完成",
