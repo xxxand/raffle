@@ -71,7 +71,9 @@ class AppSettings:
     chinese_font: str = "Noto Serif CJK SC"
     english_font: str = "Lora"
     title_font_size: int = 36
+    title_bold: bool = True
     name_font_size: int = 84
+    name_bold: bool = False
     default_mode: str = "single"
     default_rule: str = "norepeat"
     default_display: str = "auto"

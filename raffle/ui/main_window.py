@@ -339,7 +339,13 @@ class MainWindow(QMainWindow):
     # ---------------- settings & audio ----------------
     def _apply_settings(self, initial: bool = False) -> None:
         self.stage.update_settings(self.settings)
-        self.stage.title_label.setFont(make_font(self.settings, self.settings.title_font_size, bold=True))
+        self.stage.title_label.setFont(
+            make_font(
+                self.settings,
+                self.settings.title_font_size,
+                bold=self.settings.title_bold,
+            )
+        )
         self.audio.apply(self.settings)
         if initial:
             self._show_message("请选择名单并点击“开始抽签”")

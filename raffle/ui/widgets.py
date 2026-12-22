@@ -56,7 +56,9 @@ class StageWidget(QWidget):
     def update_settings(self, settings: AppSettings) -> None:
         self.settings = settings
         self.title_label.setText(settings.title)
-        self.title_label.setFont(make_font(settings, settings.title_font_size, bold=True))
+        self.title_label.setFont(
+            make_font(settings, settings.title_font_size, bold=settings.title_bold)
+        )
         if self._bg_path != settings.background_image:
             self._bg_path = settings.background_image
             self._bg_pixmap = None
@@ -103,7 +105,7 @@ class ResultLabel(QLabel):
         self.apply_font(settings.name_font_size)
 
     def apply_font(self, size: int) -> None:
-        self.setFont(make_font(self.settings, size))
+        self.setFont(make_font(self.settings, size, bold=self.settings.name_bold))
 
     def show_names(self, names: Sequence[str], prefix: str = "") -> None:
         count = len(names)
@@ -137,7 +139,7 @@ class RollWidget(QLabel):
         self._tick_ms = 60
 
     def apply_font(self, size: int) -> None:
-        self.setFont(make_font(self.settings, size))
+        self.setFont(make_font(self.settings, size, bold=self.settings.name_bold))
 
     def start_rolling(self, names: Sequence[str], duration_ms: int, manual: bool = False) -> None:
         self._names = list(names) or ["？"]
@@ -257,7 +259,11 @@ class WheelWidget(QWidget):
             p.save()
             p.translate(tx, ty)
             p.rotate(-math.degrees(angle) + 180 if False else 0)
-            font = make_font(self.settings, max(11, min(24, int(size / 26))), bold=True)
+            font = make_font(
+                self.settings,
+                max(11, min(24, int(size / 26))),
+                bold=self.settings.name_bold,
+            )
             p.setFont(font)
             p.setPen(QColor("white"))
             text = name if len(name) <= 12 else name[:11] + "…"
@@ -408,6 +414,7 @@ class CardsWidget(QWidget):
         if self._done or name in self._selected:
             return
         btn.setText(name)
+        btn.setFont(make_font(self.settings, 20, bold=self.settings.name_bold))
         btn.setEnabled(False)
         btn.setStyleSheet(self._card_style(True))
         self._selected.append(name)
@@ -441,7 +448,11 @@ class CardsWidget(QWidget):
             btn = QPushButton(name)
             btn.setMinimumSize(86, 52)
             btn.setEnabled(False)
-            btn.setFont(make_font(self.settings, 14, bold=name in selected))
+            btn.setFont(
+                make_font(
+                    self.settings, 14, bold=(name in selected) or self.settings.name_bold
+                )
+            )
             if name in selected:
                 btn.setStyleSheet(self._card_style(True))
             else:

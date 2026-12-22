@@ -242,12 +242,22 @@ def test_storage_draw_history_stats_and_restore(tmp_path: Path):
 
 def test_settings_roundtrip(tmp_path: Path):
     s = _make_storage(tmp_path)
-    cfg = AppSettings(title="年会", background_color=[1, 2, 3], auto_duration=-5)
+    cfg = AppSettings(
+        title="年会",
+        background_color=[1, 2, 3],
+        auto_duration=-5,
+        title_bold=False,
+        name_bold=True,
+    )
     s.save_settings(cfg)
     loaded = s.load_settings()
     assert loaded.title == "年会"
     assert loaded.background_color == [1, 2, 3]
     assert loaded.auto_duration == 0.0
+    assert loaded.title_bold is False
+    assert loaded.name_bold is True
+    old_config = AppSettings.from_dict({"title": "旧配置"})
+    assert old_config.title_bold is True and old_config.name_bold is False
 
 
 # ---------------- exporters ----------------

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QColorDialog,
     QDialog,
     QDialogButtonBox,
@@ -124,9 +125,13 @@ class SettingsDialog(QDialog):
         self.title_size = QSpinBox()
         self.title_size.setRange(16, 120)
         form.addRow("标题字号（像素）：", self.title_size)
+        self.title_bold = QCheckBox("标题加粗")
+        form.addRow("", self.title_bold)
         self.name_size = QSpinBox()
         self.name_size.setRange(24, 240)
         form.addRow("姓名字号（像素）：", self.name_size)
+        self.name_bold = QCheckBox("姓名加粗")
+        form.addRow("", self.name_bold)
 
         self.win_w = QSpinBox()
         self.win_w.setRange(640, 3840)
@@ -189,7 +194,9 @@ class SettingsDialog(QDialog):
         self.chinese_font.setText(s.chinese_font)
         self.english_font.setText(s.english_font)
         self.title_size.setValue(s.title_font_size)
+        self.title_bold.setChecked(s.title_bold)
         self.name_size.setValue(s.name_font_size)
+        self.name_bold.setChecked(s.name_bold)
         self.win_w.setValue(s.window_width)
         self.win_h.setValue(s.window_height)
 
@@ -226,7 +233,9 @@ class SettingsDialog(QDialog):
                 "chinese_font": self.chinese_font.text().strip() or "Noto Serif CJK SC",
                 "english_font": self.english_font.text().strip() or "Lora",
                 "title_font_size": self.title_size.value(),
+                "title_bold": self.title_bold.isChecked(),
                 "name_font_size": self.name_size.value(),
+                "name_bold": self.name_bold.isChecked(),
                 "window_width": self.win_w.value(),
                 "window_height": self.win_h.value(),
             }
