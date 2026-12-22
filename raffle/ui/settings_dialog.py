@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -29,7 +30,8 @@ from ..models import AppSettings
 from ..scale import px
 from ..storage import Storage
 from .safe_combo import SafeComboBox
-from .widgets import available_font_families, load_font_file, make_font
+from .theme import STAGE_MUTED, STAGE_TEXT
+from .widgets import available_font_families, load_font_file, make_font, paint_stage_background
 
 
 def bundle_rosters(storage: Storage) -> list[dict]:
@@ -80,42 +82,41 @@ class FontPreviewWidget(QWidget):
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
         self.settings = settings
+        self._image: QPixmap | None = None
         self.setMinimumHeight(px(190))
 
     def set_settings(self, settings: AppSettings) -> None:
+        if settings.background_image != self.settings.background_image:
+            self._image = QPixmap(settings.background_image) if settings.background_image else None
         self.settings = settings
         self.update()
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r, g, b = self.settings.background_color
-        p.fillRect(self.rect(), QColor(r, g, b))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 35))
-        p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 6, 6)
+        paint_stage_background(p, QRectF(self.rect()), self.settings, self._image)
         h = self.height()
-        title_size = min(self.settings.title_font_size, 34)
-        name_size = min(self.settings.name_font_size, 48)
-        p.setPen(QColor("white"))
+        title_size = min(round(self.settings.title_font_size * 0.75), 34)
+        name_size = min(round(self.settings.name_font_size * 0.6), 48)
+        p.setPen(QColor(STAGE_TEXT))
         p.setFont(make_font(self.settings, title_size, bold=self.settings.title_bold))
         p.drawText(
-            QRectF(12, 12, self.width() - 24, h * 0.32),
-            Qt.AlignHCenter | Qt.AlignVCenter,
+            QRectF(px(12), px(10), self.width() - px(24), h * 0.26),
+            Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap,
             self.settings.title or "抽签助手",
         )
         p.setFont(make_font(self.settings, name_size, bold=self.settings.name_bold))
         p.drawText(
-            QRectF(12, h * 0.34, self.width() - 24, h * 0.46),
+            QRectF(px(12), h * 0.30, self.width() - px(24), h * 0.50),
             Qt.AlignCenter | Qt.TextWordWrap,
-            "张三 李四 王五\nLora 2026",
+            "陈雨桐 · Alex",
         )
-        p.setPen(QColor(200, 210, 235))
-        p.setFont(make_font(self.settings, 12))
+        p.setPen(QColor(STAGE_MUTED))
+        p.setFont(self.font())
         p.drawText(
-            QRectF(10, h - 26, self.width() - 20, 20),
-            Qt.AlignHCenter | Qt.AlignVCenter,
-            "预览（字号已按比例缩小显示）",
+            QRectF(px(10), h - px(26), self.width() - px(20), px(20)),
+            Qt.AlignCenter,
+            "预览中，字号按比例缩小",
         )
         p.end()
 
@@ -127,14 +128,18 @@ class SettingsDialog(QDialog):
         self._font_files: dict[str, str | None] = {"chinese": None, "english": None}
         self._font_buttons: dict[str, QPushButton] = {}
         self.setWindowTitle("设置")
-        self.resize(px(760), px(820))
+        self.resize(px(700), px(680))
         outer = QVBoxLayout(self)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        content = QWidget()
-        form = QFormLayout(content)
-        scroll.setWidget(content)
-        outer.addWidget(scroll, 1)
+        outer.setContentsMargins(px(16), px(16), px(16), px(16))
+        outer.setSpacing(px(12))
+        tabs = QTabWidget(self)
+        outer.addWidget(tabs, 1)
+        form = self._form_tab(tabs, "舞台外观")
+        audio = self._form_tab(tabs, "声音与动画")
+        system = self._form_tab(tabs, "窗口与备份")
+
+        self.preview = FontPreviewWidget(AppSettings(), self)
+        form.addRow(self.preview)
 
         self.title_edit = QLineEdit()
         form.addRow("标题：", self.title_edit)
@@ -148,30 +153,32 @@ class SettingsDialog(QDialog):
         form.addRow("背景颜色：", color_row)
 
         self.bg_image = self._path_row(form, "背景图片：", "图片 (*.png *.jpg *.jpeg *.bmp *.webp)", "选择背景图片")
-        self.music = self._path_row(form, "背景音乐：", "音频 (*.mp3 *.wav *.ogg *.flac *.m4a)", "选择背景音乐")
-        self.sfx = self._path_row(form, "抽中音效：", "音频 (*.mp3 *.wav *.ogg *.flac *.m4a)", "选择抽中音效")
+        self.music = self._path_row(audio, "背景音乐：", "音频 (*.mp3 *.wav *.ogg *.flac *.m4a)", "选择背景音乐")
 
         self.music_volume = QSpinBox()
         self.music_volume.setRange(0, 100)
         self.music_volume.setSuffix("%")
-        form.addRow("音乐音量：", self.music_volume)
+        audio.addRow("音乐音量：", self.music_volume)
+        self.sfx = self._path_row(audio, "抽中音效：", "音频 (*.mp3 *.wav *.ogg *.flac *.m4a)", "选择抽中音效")
         self.sfx_volume = QSpinBox()
         self.sfx_volume.setRange(0, 100)
         self.sfx_volume.setSuffix("%")
-        form.addRow("音效音量：", self.sfx_volume)
+        audio.addRow("音效音量：", self.sfx_volume)
 
         self.auto_duration = QDoubleSpinBox()
         self.auto_duration.setRange(0.0, 120.0)
         self.auto_duration.setSingleStep(0.1)
         self.auto_duration.setDecimals(1)
         self.auto_duration.setSuffix(" 秒")
-        form.addRow("自动滚动时长（0 秒=直接揭晓，不可跳过）：", self.auto_duration)
+        self.auto_duration.setSpecialValueText("直接揭晓")
+        self.auto_duration.setToolTip("设为 0 秒时直接揭晓。自动滚动开始后无法跳过。")
+        audio.addRow("自动滚动时长：", self.auto_duration)
         self.wheel_duration = QDoubleSpinBox()
         self.wheel_duration.setRange(0.2, 60.0)
         self.wheel_duration.setSingleStep(0.1)
         self.wheel_duration.setDecimals(1)
         self.wheel_duration.setSuffix(" 秒")
-        form.addRow("转盘旋转时长：", self.wheel_duration)
+        audio.addRow("转盘旋转时长：", self.wheel_duration)
 
         self.chinese_font = self._font_row(form, "中文字体：", "chinese")
         self.chinese_font.setToolTip("中文及未在英文字体中出现的字符使用该字体；可选已有字体或导入字体文件")
@@ -188,15 +195,14 @@ class SettingsDialog(QDialog):
         self.name_bold = QCheckBox("姓名加粗")
         form.addRow("", self.name_bold)
 
-        self.preview = FontPreviewWidget(AppSettings(), self)
-        form.addRow("效果预览：", self.preview)
-
         self.win_w = QSpinBox()
         self.win_w.setRange(640, 3840)
-        form.addRow("默认窗口宽度（会按屏幕缩小）：", self.win_w)
+        system.addRow("默认窗口宽度：", self.win_w)
         self.win_h = QSpinBox()
         self.win_h.setRange(480, 2160)
-        form.addRow("默认窗口高度（会按屏幕缩小）：", self.win_h)
+        system.addRow("默认窗口高度：", self.win_h)
+        self.win_w.setToolTip("窗口会按可用屏幕大小缩小")
+        self.win_h.setToolTip(self.win_w.toolTip())
         self.ui_scale = QDoubleSpinBox()
         self.ui_scale.setRange(0.0, 3.0)
         self.ui_scale.setSingleStep(0.05)
@@ -204,17 +210,17 @@ class SettingsDialog(QDialog):
         self.ui_scale.setSpecialValueText("自动（WSLg 读取 Windows 缩放）")
         self.ui_scale.setSuffix(" 倍")
         self.ui_scale.setToolTip("界面整体缩放，修改后重启程序生效。默认自动。")
-        form.addRow("界面缩放（重启生效）：", self.ui_scale)
+        system.addRow("界面缩放（重启生效）：", self.ui_scale)
 
         bundle_row = QHBoxLayout()
-        exp = QPushButton("导出全套配置（含资源/名单/历史）…")
+        exp = QPushButton("导出全套配置…")
+        exp.setToolTip("包含资源、名单和历史记录")
         exp.clicked.connect(self._export_bundle)
         imp = QPushButton("导入全套配置…")
         imp.clicked.connect(self._import_bundle)
         bundle_row.addWidget(exp)
         bundle_row.addWidget(imp)
-        form.addRow("备份与迁移：", bundle_row)
-        form.addRow(QLabel("默认背景 RGB(4, 5, 95)；中文字体默认思源宋体，英文默认 Lora。中英文字体分别生效。"))
+        system.addRow("备份与迁移：", bundle_row)
 
         box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         box.button(QDialogButtonBox.Ok).setText("保存")
@@ -223,16 +229,31 @@ class SettingsDialog(QDialog):
         box.rejected.connect(self.reject)
         outer.addWidget(box)
 
-        self._color = [4, 5, 95]
         self._load(self.storage.load_settings())
         self._connect_preview()
+
+    @staticmethod
+    def _form_tab(tabs: QTabWidget, title: str) -> QFormLayout:
+        scroll = QScrollArea(tabs)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        content = QWidget(scroll)
+        content.setObjectName("settingsPage")
+        form = QFormLayout(content)
+        form.setContentsMargins(px(16), px(16), px(16), px(16))
+        form.setSpacing(px(10))
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        scroll.setWidget(content)
+        tabs.addTab(scroll, title)
+        return form
 
     def _font_row(self, form: QFormLayout, label: str, role: str) -> SafeComboBox:
         row = QHBoxLayout()
         combo = SafeComboBox()
         combo.setEditable(True)
         combo.setInsertPolicy(SafeComboBox.NoInsert)
-        combo.setMinimumWidth(240)
+        combo.setMinimumContentsLength(12)
+        combo.setSizeAdjustPolicy(SafeComboBox.AdjustToMinimumContentsLengthWithIcon)
         self._add_families(combo, available_font_families())
         btn = QPushButton("导入字体文件…")
         btn.clicked.connect(lambda: self._import_font(role))
@@ -284,6 +305,7 @@ class SettingsDialog(QDialog):
 
     def _connect_preview(self) -> None:
         self.title_edit.textChanged.connect(self._refresh_preview)
+        self.bg_image.textChanged.connect(self._refresh_preview)
         self.chinese_font.currentTextChanged.connect(self._refresh_preview)
         self.english_font.currentTextChanged.connect(self._refresh_preview)
         self.title_size.valueChanged.connect(self._refresh_preview)
@@ -348,15 +370,15 @@ class SettingsDialog(QDialog):
 
     def _update_color_ui(self) -> None:
         r, g, b = self._color
-        self.color_btn.setText(f"  {r}, {g}, {b}  ")
+        color = QColor(r, g, b)
+        text_color = "#203442" if color.lightness() > 155 else "#ffffff"
+        self.color_btn.setText("更改颜色")
         self.color_btn.setStyleSheet(
-            f"background: rgb({r},{g},{b}); color: white; border: 1px solid #888; min-width: 120px;"
+            f"background: {color.name()}; color: {text_color};"
         )
         self.color_label.setText(f"RGB ({r}, {g}, {b})")
 
     def _pick_color(self) -> None:
-        from PySide6.QtGui import QColor
-
         color = QColorDialog.getColor(QColor(*self._color), self, "选择背景颜色")
         if color.isValid():
             self._color = [color.red(), color.green(), color.blue()]

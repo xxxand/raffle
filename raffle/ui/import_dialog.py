@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -63,7 +64,19 @@ class ImportDialog(QDialog):
         self._items = []
         self._unmatched = 0
 
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(px(16), px(16), px(16), px(16))
+        outer.setSpacing(px(10))
+        scroll = QScrollArea(self)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidgetResizable(True)
+        content = QWidget(scroll)
+        content.setObjectName("importPage")
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, px(4), 0)
+        layout.setSpacing(px(8))
         tabs = QTabWidget()
         layout.addWidget(tabs, 3)
 
@@ -83,7 +96,7 @@ class ImportDialog(QDialog):
         self.text_edit.setPlaceholderText("在这里粘贴名单，例如：\n张三\n李四\n王五")
         self.text_edit.textChanged.connect(self.refresh_preview)
         tl.addWidget(self.text_edit, 1)
-        tabs.addTab(text_page, "文本 / 粘贴 / Word")
+        tabs.addTab(text_page, "文本和文档")
 
         # --- 表格页 ---
         table_page = QWidget()
@@ -105,7 +118,7 @@ class ImportDialog(QDialog):
         self.range_edit.textChanged.connect(self.refresh_preview)
         fl.addRow("单元格范围：", self.range_edit)
         fl.addRow(QLabel("表格文件的每个非空单元格视为一个项目，提取规则同样适用。"))
-        tabs.addTab(table_page, "表格文件（支持范围）")
+        tabs.addTab(table_page, "表格文件")
 
         # --- 解析选项 ---
         opt_box = QGroupBox("解析选项")
@@ -170,7 +183,7 @@ class ImportDialog(QDialog):
         layout.addWidget(target_box)
 
         self.preview_label = QLabel("预览：0 项")
-        self.preview_label.setStyleSheet("font-weight: bold;")
+        self.preview_label.setProperty("role", "muted")
         layout.addWidget(self.preview_label)
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
@@ -182,7 +195,7 @@ class ImportDialog(QDialog):
         buttons.button(QDialogButtonBox.Cancel).setText("取消")
         buttons.accepted.connect(self._do_import)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        outer.addWidget(buttons)
 
         self._reload_rosters()
         self.refresh_preview()

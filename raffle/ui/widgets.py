@@ -3,32 +3,41 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Sequence
+from html import escape
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QPointF, QRectF, QTimer, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QTimer, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
     QFontDatabase,
+    QFontMetrics,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
     QPolygonF,
+    QTextCursor,
 )
 from PySide6.QtWidgets import (
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
+    QStyle,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from ..models import AppSettings
+from .. import APP_NAME
+from ..models import DEFAULT_BACKGROUND, AppSettings
 from ..scale import px
+from .theme import GOLD, STAGE_MUTED, STAGE_TEXT
 
 _FONT_CACHE: dict[str, list[str]] = {}
 
@@ -78,32 +87,68 @@ def make_font(settings: AppSettings, size: int, bold: bool = False) -> QFont:
 
 
 class StageWidget(QWidget):
-    """主舞台：绘制背景图/背景色与标题，中央承载展示组件。"""
+    """将名单、动画和揭晓结果放在同一舞台。"""
 
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
         self.settings = settings
         self._bg_pixmap: QPixmap | None = None
         self._bg_path: str | None = None
-        self.title_label = QLabel(settings.title, self)
-        self.title_label.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
-        self.title_label.setStyleSheet("color: white; background: transparent;")
-        self.title_label.setMinimumHeight(px(84))
-        self.content = QWidget(self)
-        self.content.setStyleSheet("background: transparent;")
-        self.content_layout = QVBoxLayout(self.content)
-        self.content_layout.setContentsMargins(px(24), 0, px(24), px(24))
-        self.content_layout.setSpacing(px(12))
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(px(24), px(18), px(24), px(12))
-        layout.setSpacing(px(4))
-        layout.addWidget(self.title_label)
-        layout.addWidget(self.content, 1)
+        self._projection = False
         self._current: QWidget | None = None
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(px(24), px(16), px(24), px(16))
+        self._layout.setSpacing(px(8))
+
+        self.header = QHBoxLayout()
+        self.title_label = QLabel(settings.title, self)
+        self.title_label.setTextFormat(Qt.PlainText)
+        self.title_label.setWordWrap(True)
+        self.title_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.title_label.setStyleSheet(f"color: {STAGE_TEXT}; background: transparent;")
+        self.header.addWidget(self.title_label, 1)
+        self._layout.addLayout(self.header)
+
+        body = QVBoxLayout()
+        body.setSpacing(px(10))
+        body.addStretch(1)
+
+        self._presentation = QWidget()
+        self._presentation_layout = QVBoxLayout(self._presentation)
+        self._presentation_layout.setContentsMargins(0, 0, 0, 0)
+        self._presentation_layout.setSpacing(px(10))
+        self.caption = QLabel()
+        self.caption.setAlignment(Qt.AlignCenter)
+        self.caption.setStyleSheet(
+            f"color: {STAGE_MUTED}; font-size: {px(14)}px; background: transparent;"
+        )
+        self.caption.hide()
+        self._presentation_layout.addWidget(self.caption)
+        self.mark = QFrame()
+        self.mark.setStyleSheet(f"background: {GOLD}; border: 0;")
+        self.mark.setFixedHeight(px(2))
+        self.mark.hide()
+        self._presentation_layout.addWidget(self.mark, alignment=Qt.AlignHCenter)
+        self._mark_animation = QVariantAnimation(self)
+        self._mark_animation.setEasingCurve(QEasingCurve.OutCubic)
+        self._mark_animation.setStartValue(0)
+        self._mark_animation.setEndValue(px(42))
+        self._mark_animation.valueChanged.connect(self.mark.setFixedWidth)
+
+        self._content = QVBoxLayout()
+        self._presentation_layout.addLayout(self._content, 1)
+        body.addWidget(self._presentation)
+        self.actions = QVBoxLayout()
+        self.actions.setSpacing(px(6))
+        body.addLayout(self.actions)
+        body.addStretch(1)
+        self._body = body
+        self._layout.addLayout(body, 1)
 
     def update_settings(self, settings: AppSettings) -> None:
         self.settings = settings
         self.title_label.setText(settings.title)
+        self.title_label.setVisible(self._projection or settings.title != APP_NAME)
         self.title_label.setFont(
             make_font(settings, settings.title_font_size, bold=settings.title_bold)
         )
@@ -116,55 +161,134 @@ class StageWidget(QWidget):
                     self._bg_pixmap = pix
         self.update()
 
-    def set_content(self, widget: QWidget) -> None:
+    def set_projection(self, enabled: bool) -> None:
+        self._projection = enabled
+        self.title_label.setVisible(enabled or self.settings.title != APP_NAME)
+        inset = px(32 if enabled else 24)
+        self._layout.setContentsMargins(inset, px(16), inset, px(16))
+        self.update()
+
+    def set_content(
+        self, widget: QWidget, caption: str = "", *, expanded: bool = False, revealed: bool = False
+    ) -> None:
         if self._current is not None:
-            self.content_layout.removeWidget(self._current)
+            self._content.removeWidget(self._current)
             self._current.setParent(None)
             self._current.deleteLater()
         self._current = widget
-        self.content_layout.addWidget(widget, 1)
+        self._content.addWidget(widget)
+        self.set_expanded(expanded)
+        self.set_caption(caption, revealed=revealed)
+
+    def set_expanded(self, expanded: bool) -> None:
+        self._presentation.setMinimumHeight(0 if expanded else px(176))
+        self._presentation_layout.setAlignment(Qt.Alignment() if expanded else Qt.AlignVCenter)
+        self._body.setStretch(0, 0 if expanded else 1)
+        self._body.setStretch(1, 1 if expanded else 0)
+        self._body.setStretch(3, 0 if expanded else 1)
+
+    def set_caption(self, caption: str, *, revealed: bool = False) -> None:
+        self.caption.setText(caption)
+        self.caption.setVisible(bool(caption))
+        self.mark.setVisible(revealed)
+        self._mark_animation.stop()
+        duration = self.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration)
+        if revealed and duration > 0 and self.settings.auto_duration > 0:
+            self._mark_animation.setDuration(min(duration, 180))
+            self._mark_animation.start()
+        elif revealed:
+            self.mark.setFixedWidth(px(42))
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        r, g, b = self.settings.background_color
-        painter.fillRect(self.rect(), QColor(r, g, b))
-        if self._bg_pixmap and not self._bg_pixmap.isNull():
-            pix = self._bg_pixmap.scaled(
-                self.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
-            )
-            x = (self.width() - pix.width()) // 2
-            y = (self.height() - pix.height()) // 2
-            painter.setOpacity(0.75)
-            painter.drawPixmap(x, y, pix)
-            painter.setOpacity(0.35)
-            painter.fillRect(self.rect(), QColor(0, 0, 0))
-            painter.setOpacity(1.0)
+        bounds = QRectF(self.rect())
+        radius = 0 if self._projection else px(12)
+        path = QPainterPath()
+        path.addRoundedRect(bounds, radius, radius)
+        painter.setClipPath(path)
+        paint_stage_background(painter, bounds, self.settings, self._bg_pixmap)
         painter.end()
 
 
+def paint_stage_background(
+    painter: QPainter, bounds: QRectF, settings: AppSettings, image: QPixmap | None = None
+) -> None:
+    color = QColor(*settings.background_color)
+    painter.fillRect(bounds, color)
+    if image is not None and not image.isNull():
+        size = image.size().scaled(bounds.size().toSize(), Qt.KeepAspectRatioByExpanding)
+        target = QRectF(QPointF(), size)
+        target.moveCenter(bounds.center())
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.drawPixmap(target, image, QRectF(image.rect()))
+        painter.fillRect(bounds, QColor(0, 0, 0, 153))
+    elif max(color.red(), color.green(), color.blue()) > 105:
+        opacity = 1 - 105 / max(color.red(), color.green(), color.blue())
+        painter.fillRect(bounds, QColor(0, 0, 0, round(255 * opacity)))
+    elif tuple(settings.background_color) == DEFAULT_BACKGROUND:
+        # 同心弧取自转盘，浅到只在舞台留白处可见。
+        center = QPointF(bounds.center().x(), bounds.top() + bounds.height() * 0.59)
+        radius = min(bounds.width() * 0.29, bounds.height() * 0.72)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(179, 210, 229, 18), 1))
+        painter.drawEllipse(center, radius, radius)
+        painter.setPen(QPen(QColor(179, 210, 229, 11), 1))
+        painter.drawEllipse(center, radius * 1.11, radius * 1.11)
+
+
 class ResultLabel(QLabel):
-    def __init__(self, settings: AppSettings, parent=None):
+    def __init__(self, settings: AppSettings, parent=None, *, font_size: int | None = None):
         super().__init__(parent)
         self.settings = settings
+        self.font_size = settings.name_font_size if font_size is None else font_size
         self.setAlignment(Qt.AlignCenter)
+        self.setTextFormat(Qt.PlainText)
         self.setWordWrap(True)
-        self.setStyleSheet("color: white; background: transparent;")
-        self.apply_font(settings.name_font_size)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setStyleSheet(f"color: {STAGE_TEXT}; background: transparent;")
+        self.setFont(make_font(settings, self.font_size, bold=settings.name_bold))
 
-    def apply_font(self, size: int) -> None:
-        self.setFont(make_font(self.settings, size, bold=self.settings.name_bold))
+    def resizeEvent(self, event) -> None:
+        font = make_font(self.settings, self.font_size, bold=self.settings.name_bold)
+        metrics = QFontMetrics(font)
+        width = max(map(metrics.horizontalAdvance, self.text().splitlines()), default=0)
+        if width > self.width() > 0:
+            font.setPixelSize(max(px(18), font.pixelSize() * self.width() // width))
+        if self.font() != font:
+            self.setFont(font)
+        super().resizeEvent(event)
 
-    def show_names(self, names: Sequence[str], prefix: str = "") -> None:
-        count = len(names)
-        size = self.settings.name_font_size
-        if count > 1:
-            size = int(max(26, size * min(0.8, 1.6 / (count ** 0.5))))
-        self.apply_font(size)
-        text = "\n".join(names)
-        if prefix:
-            text = f"{prefix}\n{text}"
-        self.setText(text)
+
+class ResultsView(QTextEdit):
+    """可滚动的多人结果，分组标题与姓名使用不同层级。"""
+
+    def __init__(self, settings: AppSettings, names: Sequence[str], groups=(), parent=None):
+        super().__init__(parent)
+        self.setReadOnly(True)
+        self.setAccessibleName("抽签结果")
+        self.setFrameShape(QFrame.NoFrame)
+        self.setStyleSheet(
+            f"QTextEdit {{ color: {STAGE_TEXT}; background: transparent; border: 1px solid transparent; }}"
+            f"QTextEdit:focus {{ border-color: {GOLD}; }}"
+        )
+        self.document().setDocumentMargin(px(8))
+        sample_count = len(groups) if groups else len(names)
+        ratio = min(0.42 if groups else 0.6, 1.8 / max(1, sample_count) ** 0.5)
+        size = max(18, int(settings.name_font_size * ratio))
+        self.document().setDefaultFont(make_font(settings, size, bold=settings.name_bold))
+        if groups:
+            content = "".join(
+                f'<p align="center" style="margin-top: {px(6)}px; margin-bottom: 0; color: {STAGE_MUTED};'
+                f' font-family: \'{escape(self.font().family())}\'; font-size: {px(14)}px;">{escape(group["name"])}</p>'
+                f'<p align="center" style="margin-top: 0; margin-bottom: {px(6)}px;">'
+                f'{escape("、".join(group["members"]))}</p>'
+                for group in groups
+            )
+        else:
+            content = f'<p align="center">{escape("　".join(names))}</p>'
+        self.setHtml(content)
+        self.moveCursor(QTextCursor.Start)
 
 
 class RollWidget(QLabel):
@@ -176,8 +300,10 @@ class RollWidget(QLabel):
         super().__init__(parent)
         self.settings = settings
         self.setAlignment(Qt.AlignCenter)
+        self.setTextFormat(Qt.PlainText)
         self.setWordWrap(True)
-        self.setStyleSheet("color: white; background: transparent;")
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setStyleSheet(f"color: {STAGE_TEXT}; background: transparent;")
         self.apply_font(settings.name_font_size)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -223,8 +349,7 @@ class WheelWidget(QWidget):
     finished = Signal()
 
     PALETTE: ClassVar[list[str]] = [
-        "#e63946", "#f4a261", "#2a9d8f", "#457b9d", "#8338ec",
-        "#ffbe0b", "#fb5607", "#3a86ff", "#06d6a0", "#ef476f",
+        "#2d4d60", "#38655e", "#4a576e", "#49646f",
     ]
 
     def __init__(self, settings: AppSettings, parent=None):
@@ -240,7 +365,7 @@ class WheelWidget(QWidget):
         self._timer.timeout.connect(self._tick)
         self._elapsed = 0.0
         self._duration = 2500.0
-        self.setMinimumSize(px(420), px(380))
+        self.setMinimumSize(px(170), px(170))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def start_spin(self, names: Sequence[str], selected_index: int, duration_ms: int) -> None:
@@ -282,57 +407,51 @@ class WheelWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        size = min(w, h) - px(28)
+        size = min(w - px(16), h - px(42))
         if size <= 20:
             return
-        cx, cy = w / 2, h / 2 + px(8)
+        cx, cy = w / 2, h / 2 + px(12)
         rect = QRectF(cx - size / 2, cy - size / 2, size, size)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#7792a0"), px(1)))
+        p.drawEllipse(rect.adjusted(-px(5), -px(5), px(5), px(5)))
         names = self._names or ["？"]
         n = len(names)
         sector = 360.0 / n
+        font = make_font(self.settings, max(10, min(20, int(size / px(21)))), bold=True)
+        p.setFont(font)
+        metrics = p.fontMetrics()
+        # 扇区太密时保留边界，完整姓名在揭晓后显示。
+        text_width = size * 0.27
+        show_names = 2 * math.pi * size * 0.33 / n >= metrics.height() * 1.25
         for i, name in enumerate(names):
-            color = QColor(self.PALETTE[i % len(self.PALETTE)])
             path = QPainterPath()
             path.moveTo(cx, cy)
             start = self._rotation + i * sector
             path.arcTo(rect, -start, -sector)
             path.closeSubpath()
-            p.setPen(QPen(QColor(255, 255, 255, 130), 1.5))
-            p.setBrush(color)
+            p.setPen(QPen(QColor("#acc2cc"), 1))
+            p.setBrush(QColor(self.PALETTE[i % len(self.PALETTE)]))
             p.drawPath(path)
-            # 文字
-            angle = math.radians(start + sector / 2)
-            tx = cx + math.cos(angle) * size * 0.33
-            ty = cy - math.sin(angle) * size * 0.33
-            p.save()
-            p.translate(tx, ty)
-            p.rotate(-math.degrees(angle) + 180 if False else 0)
-            font = make_font(
-                self.settings,
-                max(11, min(24, int(size / 26))),
-                bold=self.settings.name_bold,
-            )
-            p.setFont(font)
-            p.setPen(QColor("white"))
-            text = name if len(name) <= 12 else name[:11] + "…"
-            p.drawText(QRectF(-px(70), -px(18), px(140), px(36)), Qt.AlignCenter, text)
-            p.restore()
-        # 外圈
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor("white"), px(5)))
-        p.drawEllipse(rect)
-        # 中心
-        p.setBrush(QColor(255, 255, 255))
+            if show_names:
+                angle = math.radians(start + sector / 2)
+                x = cx + math.cos(angle) * size * 0.33
+                y = cy + math.sin(angle) * size * 0.33
+                text = metrics.elidedText(name, Qt.ElideRight, int(text_width))
+                p.setPen(QColor(STAGE_TEXT))
+                p.drawText(
+                    QRectF(x - text_width / 2, y - metrics.height() / 2, text_width, metrics.height()),
+                    Qt.AlignCenter | Qt.TextSingleLine, text,
+                )
+        p.setBrush(QColor(GOLD))
         p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(cx, cy), px(13), px(13))
-        # 顶部指针
+        p.drawEllipse(QPointF(cx, cy), px(6), px(6))
         pointer = QPolygonF([
-            QPointF(cx, cy - size / 2 - px(2)),
-            QPointF(cx - px(16), cy - size / 2 - px(32)),
-            QPointF(cx + px(16), cy - size / 2 - px(32)),
+            QPointF(cx, rect.top() + px(10)),
+            QPointF(cx - px(10), rect.top() - px(16)),
+            QPointF(cx + px(10), rect.top() - px(16)),
         ])
-        p.setBrush(QColor("#ffd166"))
-        p.setPen(QPen(QColor("#222222"), 2))
+        p.setPen(QPen(QColor("#172a3a"), 2))
         p.drawPolygon(pointer)
         p.end()
 
@@ -354,30 +473,37 @@ class CardsWidget(QWidget):
         self._stacks: list[list[tuple[int, str]]] = []
         self._active: list[tuple[int, str]] | None = None
         self._done = False
+        self._result: QWidget | None = None
+        self._stack_timer = QTimer(self)
+        self._stack_timer.setSingleShot(True)
+        self._stack_timer.timeout.connect(self._return_to_stacks)
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(px(10))
         self.prompt = QLabel("", self)
         self.prompt.setAlignment(Qt.AlignCenter)
-        self.prompt.setStyleSheet("color: white; background: transparent;")
-        self.prompt.setFont(make_font(settings, 24, bold=True))
+        self.prompt.setWordWrap(True)
+        self.prompt.setTextFormat(Qt.PlainText)
+        self.prompt.setStyleSheet(
+            f"color: {STAGE_MUTED}; background: transparent; font-size: {px(15)}px;"
+        )
         self._layout.addWidget(self.prompt)
-        self.board = QWidget(self)
-        self.board.setStyleSheet("background: transparent;")
-        self._grid = QGridLayout(self.board)
-        self._grid.setSpacing(px(12))
+        self.board = QScrollArea()
+        self.board.setFrameShape(QFrame.NoFrame)
+        self.board.setWidgetResizable(True)
+        self.board.setStyleSheet("QScrollArea { background: transparent; border: 0; }")
+        tiles = QWidget()
+        self.board.setWidget(tiles)
+        self.board.viewport().setAutoFillBackground(False)
+        tiles.setAutoFillBackground(False)
+        self._grid = QGridLayout(tiles)
+        self._grid.setSpacing(px(10))
         self._grid.setAlignment(Qt.AlignCenter)
         self._layout.addWidget(self.board, 1)
-        self.actions = QHBoxLayout()
-        self.show_all_btn = QPushButton("展示所有牌")
-        self.show_all_btn.setVisible(False)
-        self.show_all_btn.clicked.connect(self.show_all_cards)
-        self.actions.addStretch(1)
-        self.actions.addWidget(self.show_all_btn)
-        self.actions.addStretch(1)
-        self._layout.addLayout(self.actions)
 
     def start(self, names: Sequence[str], need: int) -> None:
+        self._stack_timer.stop()
+        self.board.setEnabled(True)
         self._all_cards = list(enumerate(names))
         self._remaining = list(self._all_cards)
         self._selected = []
@@ -385,7 +511,12 @@ class CardsWidget(QWidget):
         self._need = max(1, int(need))
         self._done = False
         self._stacked = len(self._all_cards) > 20
-        self.show_all_btn.setVisible(False)
+        self.board.show()
+        self.prompt.show()
+        if self._result is not None:
+            self._layout.removeWidget(self._result)
+            self._result.deleteLater()
+            self._result = None
         self._shuffle_remaining()
         if self._stacked:
             self._build_stacks()
@@ -416,18 +547,13 @@ class CardsWidget(QWidget):
             self._remaining[i : i + size] for i in range(0, len(self._remaining), size)
         ]
         self.prompt.setText(
-            f"名单较多，共 {len(self._stacks)} 摞牌，请先选择一摞（还需抽 {self._need - len(self._selected)} 人）"
+            f"选一摞牌 · {len(self._stacks)} 摞可选 · 还需抽 {self._need - len(self._selected)} 人"
         )
         cols = min(5, max(1, len(self._stacks)))
         for i, stack in enumerate(self._stacks):
             btn = QPushButton(f"第 {i + 1} 摞\n{len(stack)} 张")
-            btn.setMinimumSize(px(130), px(100))
-            btn.setFont(make_font(self.settings, 20, bold=True))
-            btn.setStyleSheet(
-                "QPushButton { background: #1d3557; color: white; border: 3px solid #ffd166;"
-                f" border-radius: 12px; padding: {px(8)}px; }}"
-                "QPushButton:hover { background: #2a4d7a; }"
-            )
+            btn.setMinimumSize(px(96), px(76))
+            btn.setStyleSheet(self._card_style(False))
             btn.clicked.connect(lambda _=False, idx=i: self._open_stack(idx))
             self._grid.addWidget(btn, i // cols, i % cols)
 
@@ -439,11 +565,11 @@ class CardsWidget(QWidget):
         self._clear_board()
         self.prompt.setText(prompt)
         n = len(cards)
-        cols = min(8, max(1, math.ceil(math.sqrt(n * 1.6))))
+        cols = min(6, max(1, math.ceil(math.sqrt(n * 1.6))))
         for i, (card_id, name) in enumerate(cards):
-            btn = QPushButton("?")
-            btn.setMinimumSize(px(96), px(64))
-            btn.setFont(make_font(self.settings, 24, bold=True))
+            btn = QPushButton("◆")
+            btn.setAccessibleName(f"翻开第 {i + 1} 张牌")
+            btn.setMinimumSize(px(76), px(58))
             btn.setStyleSheet(self._card_style(False))
             btn.clicked.connect(
                 lambda _=False, b=btn, cid=card_id, nm=name: self._pick(b, cid, nm)
@@ -453,13 +579,15 @@ class CardsWidget(QWidget):
     def _card_style(self, revealed: bool) -> str:
         if revealed:
             return (
-                "QPushButton { background: #ffd166; color: #111111; border: 3px solid #fff3c4;"
-                f" border-radius: 10px; padding: {px(6)}px; }}"
+                f"QPushButton, QPushButton:disabled {{ background: {GOLD}; color: #241b0e;"
+                f" border: 1px solid {GOLD}; border-radius: {px(8)}px; padding: {px(6)}px; }}"
             )
         return (
-            "QPushButton { background: #16204f; color: #f4f4f4; border: 3px solid #7aa2e3;"
-            f" border-radius: 10px; padding: {px(6)}px; font-size: {px(26)}px; }}"
-            "QPushButton:hover { background: #26377a; }"
+            f"QPushButton {{ background: #294456; color: {STAGE_TEXT}; border: 1px solid #7894a3;"
+            f" border-radius: {px(8)}px; padding: {px(6)}px; }}"
+            "QPushButton:hover { background: #3b5c70; }"
+            f"QPushButton:focus {{ border-color: {GOLD}; }}"
+            f"QPushButton:disabled {{ background: #294456; color: {STAGE_MUTED}; }}"
         )
 
     def _pick(self, btn: QPushButton, card_id: int, name: str) -> None:
@@ -478,7 +606,8 @@ class CardsWidget(QWidget):
         # 还需要继续抽
         if self._stacked:
             self._shuffle_remaining()
-            QTimer.singleShot(250, self._build_stacks)
+            self.board.setEnabled(False)
+            self._stack_timer.start(250)
         else:
             self.prompt.setText(
                 f"已抽中：{name}。请继续选牌（还需 {self._need - len(self._selected)} 人）"
@@ -486,14 +615,34 @@ class CardsWidget(QWidget):
 
     def _finish(self) -> None:
         self._done = True
-        self.show_all_btn.setVisible(True)
-        self.prompt.setText("抽签结果：" + "、".join(self._selected))
+        self.show_results()
         self.finished.emit(list(self._selected))
+
+    def _return_to_stacks(self) -> None:
+        self.board.setEnabled(True)
+        self._build_stacks()
+
+    def show_results(self) -> None:
+        if self._result is None:
+            if len(self._selected) == 1:
+                winner = ResultLabel(self.settings)
+                winner.setText(self._selected[0])
+                self._result = winner
+            else:
+                self._result = ResultsView(self.settings, self._selected)
+            self._layout.addWidget(self._result, 1)
+        self.board.hide()
+        self.prompt.hide()
+        self._result.show()
 
     def show_all_cards(self) -> None:
         """展示全部候选人的牌面，并高亮抽中者。"""
+        if self._result is not None:
+            self._result.hide()
+        self.board.show()
+        self.prompt.show()
         self._clear_board()
-        cols = min(10, max(1, math.ceil(math.sqrt(len(self._all_cards) * 1.8))))
+        cols = min(6, max(1, math.ceil(math.sqrt(len(self._all_cards) * 1.8))))
         for i, (card_id, name) in enumerate(self._all_cards):
             btn = QPushButton(name)
             btn.setMinimumSize(px(86), px(52))
@@ -508,11 +657,7 @@ class CardsWidget(QWidget):
             if card_id in self._selected_cards:
                 btn.setStyleSheet(self._card_style(True))
             else:
-                btn.setStyleSheet(
-                    "QPushButton { background: #22305f; color: #dfe8ff; border: 2px solid #5470c6;"
-                    f" border-radius: 8px; padding: {px(4)}px; }}"
-                    "QPushButton:disabled { color: #dfe8ff; }"
-                )
+                btn.setStyleSheet(self._card_style(False))
             self._grid.addWidget(btn, i // cols, i % cols)
         self.prompt.setText("全部牌面（金色为抽中者）")
 

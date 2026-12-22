@@ -4,6 +4,9 @@ from dataclasses import dataclass, field, asdict
 from typing import Any
 
 
+DEFAULT_BACKGROUND = (23, 42, 58)
+
+
 @dataclass
 class Group:
     id: int | None
@@ -60,7 +63,7 @@ class DrawRecord:
 @dataclass
 class AppSettings:
     title: str = "抽签助手"
-    background_color: list[int] = field(default_factory=lambda: [4, 5, 95])
+    background_color: list[int] = field(default_factory=lambda: list(DEFAULT_BACKGROUND))
     background_image: str | None = None
     music: str | None = None
     music_volume: int = 60
@@ -72,7 +75,7 @@ class AppSettings:
     english_font: str = "Lora"
     chinese_font_file: str | None = None
     english_font_file: str | None = None
-    title_font_size: int = 36
+    title_font_size: int = 24
     title_bold: bool = True
     name_font_size: int = 84
     name_bold: bool = False
@@ -110,7 +113,7 @@ def _rgb(value: Any) -> list[int]:
             return vals
     except (TypeError, ValueError):
         pass
-    return [4, 5, 95]
+    return list(DEFAULT_BACKGROUND)
 
 
 def clamp_int(value: int, low: int, high: int) -> int:

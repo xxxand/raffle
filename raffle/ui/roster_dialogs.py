@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -71,12 +72,16 @@ class MemberEditorDialog(QDialog):
         self.setWindowTitle(f"编辑名单 - {roster.name}")
         self.resize(px(640), px(560))
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(px(16), px(16), px(16), px(16))
+        layout.setSpacing(px(10))
         info = QLabel(f"共 {roster.member_count} 人。双击单元格编辑；分组名可留空。")
+        info.setProperty("role", "muted")
         layout.addWidget(info)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["姓名", "分组", "原始内容"])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setAlternatingRowColors(True)
         layout.addWidget(self.table, 1)
         for m in roster.members:
             self._append_row(m.name, m.group_name or "", m.raw)
@@ -138,11 +143,15 @@ class TrashDialog(QDialog):
         self.setWindowTitle("回收站")
         self.resize(px(720), px(460))
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(px(16), px(16), px(16), px(16))
+        layout.setSpacing(px(10))
         layout.addWidget(QLabel("以下为已删除的名单和抽签记录，可恢复。"))
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["类型", "名称 / 内容", "删除时间", "ID"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().hide()
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table, 1)
         row = QHBoxLayout()
@@ -208,23 +217,29 @@ class RosterManagerDialog(QDialog):
         self.setWindowTitle("名单管理")
         self.resize(px(820), px(540))
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(px(16), px(16), px(16), px(16))
+        layout.setSpacing(px(10))
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["名单名称", "人数", "分组数", "状态"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.doubleClicked.connect(self._edit_members)
         layout.addWidget(self.table, 1)
 
         grid1 = QHBoxLayout()
         for text, slot in [
-            ("新建空名单", self._new_roster),
             ("导入名单", self._import_roster),
+            ("新建空名单", self._new_roster),
             ("编辑成员", self._edit_members),
             ("重命名", self._rename_roster),
             ("上锁 / 解锁", self._toggle_lock),
         ]:
             b = QPushButton(text)
+            if slot == self._import_roster:
+                b.setProperty("role", "confirm")
             b.clicked.connect(slot)
             grid1.addWidget(b)
         layout.addLayout(grid1)
@@ -254,6 +269,7 @@ class RosterManagerDialog(QDialog):
             self.table.insertRow(row)
             name_item = QTableWidgetItem(r.name)
             name_item.setData(Qt.UserRole, r.id)
+            name_item.setToolTip(r.name)
             self.table.setItem(row, 0, name_item)
             self.table.setItem(row, 1, QTableWidgetItem(str(r.member_count)))
             self.table.setItem(row, 2, QTableWidgetItem(str(len(r.groups))))

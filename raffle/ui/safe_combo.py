@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QFontMetrics
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..scale import px
+from .theme import INK, LINE, MUTED, WHITE
 
 
 class _ComboListWidget(QListWidget):
@@ -47,11 +48,11 @@ class _ComboOverlay(QFrame):
         self.list.setMouseTracking(True)
         self.list.setUniformItemSizes(True)
         self.list.setStyleSheet(
-            "QListWidget { background: white; color: #111111; border: 1px solid #8a8f9c;"
+            f"QListWidget {{ background: {WHITE}; color: {INK}; border: 1px solid {LINE};"
             " outline: 0; }"
             f"QListWidget::item {{ padding: {px(5)}px {px(9)}px; }}"
-            "QListWidget::item:selected { background: #2f6fdd; color: white; }"
-            "QListWidget::item:disabled { color: #999999; }"
+            f"QListWidget::item:selected {{ background: #d7e8f2; color: {INK}; }}"
+            "QListWidget::item:disabled { color: #697981; }"
         )
         layout.addWidget(self.list)
         self.list.itemPressed.connect(self._choose_row)
@@ -208,6 +209,21 @@ class SafeComboBox(QComboBox):
         return self.style().subControlRect(
             QStyle.ComplexControl.CC_ComboBox, opt, QStyle.SubControl.SC_ComboBoxArrow, self
         )
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if not QApplication.instance().styleSheet():
+            return
+        center = QPointF(self._edge_arrow_rect().center())
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor(MUTED), px(1.5), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolyline(QPolygonF([
+            center + QPointF(-px(4), -px(2)),
+            center + QPointF(0, px(2)),
+            center + QPointF(px(4), -px(2)),
+        ]))
+        painter.end()
 
     def mousePressEvent(self, event) -> None:
         if self._overlay is not None and self._overlay.isVisible():

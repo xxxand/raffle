@@ -26,10 +26,14 @@ from .safe_combo import SafeComboBox
 def _make_filter_row(storage: Storage, parent):
     row = QHBoxLayout()
     combo = SafeComboBox()
+    combo.setMinimumContentsLength(8)
+    combo.setSizeAdjustPolicy(SafeComboBox.AdjustToMinimumContentsLengthWithIcon)
     combo.addItem("全部名单", None)
     for r in storage.list_rosters():
         combo.addItem(r.name, r.id)
-    row.addWidget(QLabel("名单："))
+    label = QLabel("名单")
+    label.setBuddy(combo)
+    row.addWidget(label)
     row.addWidget(combo)
     start_check = QCheckBox("起始时间")
     start_edit = QDateTimeEdit(QDateTime.currentDateTime().addDays(-7))
@@ -58,6 +62,8 @@ class HistoryDialog(QDialog):
         self.setWindowTitle("抽签记录")
         self.resize(px(980), px(620))
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(px(16), px(16), px(16), px(16))
+        layout.setSpacing(px(10))
         row, self.roster_combo, self.start_check, self.start_edit, self.end_check, self.end_edit = (
             _make_filter_row(storage, self)
         )
@@ -66,9 +72,16 @@ class HistoryDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["ID", "时间", "名单", "模式", "规则", "展示方式", "结果"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().hide()
+        self.table.setColumnWidth(0, px(55))
+        self.table.setColumnWidth(1, px(205))
+        for column in range(2, 6):
+            self.table.setColumnWidth(column, px(100))
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table, 1)
         self.count_label = QLabel("")
+        self.count_label.setProperty("role", "muted")
         layout.addWidget(self.count_label)
 
         btns = QHBoxLayout()
@@ -77,12 +90,16 @@ class HistoryDialog(QDialog):
             ("导出中奖名单…", self._export_winners),
             ("导出完整记录…", self._export_history),
             ("删除选中记录", self._delete_selected),
-            ("关闭", self.accept),
         ]:
             b = QPushButton(text)
+            if slot == self._export_winners:
+                b.setProperty("role", "confirm")
             b.clicked.connect(slot)
             btns.addWidget(b)
         btns.addStretch(1)
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(self.accept)
+        btns.addWidget(close_btn)
         layout.addLayout(btns)
         for w in (self.roster_combo,):
             w.currentIndexChanged.connect(self.refresh)
@@ -115,7 +132,7 @@ class HistoryDialog(QDialog):
                 )
             values = [
                 str(rec.id),
-                rec.created_at,
+                rec.created_at.replace("T", " ", 1),
                 rec.list_name,
                 MODE_LABELS.get(rec.mode, rec.mode),
                 RULE_LABELS.get(rec.rule, rec.rule),
@@ -123,7 +140,9 @@ class HistoryDialog(QDialog):
                 names,
             ]
             for col, value in enumerate(values):
-                self.table.setItem(row, col, QTableWidgetItem(value))
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+                self.table.setItem(row, col, item)
         self.count_label.setText(f"共 {len(records)} 条记录")
 
     def _save_dialog(self, title: str, default_name: str) -> str:
@@ -187,6 +206,8 @@ class StatsDialog(QDialog):
         self.setWindowTitle("抽签统计")
         self.resize(px(680), px(520))
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(px(16), px(16), px(16), px(16))
+        layout.setSpacing(px(10))
         row, self.roster_combo, self.start_check, self.start_edit, self.end_check, self.end_edit = (
             _make_filter_row(storage, self)
         )
@@ -194,12 +215,17 @@ class StatsDialog(QDialog):
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["姓名", "被抽中次数", "最近抽中时间"])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().hide()
+        self.table.setColumnWidth(0, px(180))
+        self.table.setColumnWidth(1, px(125))
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table, 1)
         btns = QHBoxLayout()
         refresh_btn = QPushButton("刷新")
         refresh_btn.clicked.connect(self.refresh)
         export_btn = QPushButton("导出统计…")
+        export_btn.setProperty("role", "confirm")
         export_btn.clicked.connect(self._export)
         close_btn = QPushButton("关闭")
         close_btn.clicked.connect(self.accept)

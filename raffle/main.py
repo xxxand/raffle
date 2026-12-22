@@ -94,6 +94,7 @@ def main() -> int:
     from .scale import get_ui_scale
     from .ui.main_window import MainWindow
     from .ui.popup_fix import install_combo_popup_fix
+    from .ui.theme import apply_theme
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
@@ -113,6 +114,7 @@ def main() -> int:
     )
     default_font.setPointSizeF(10.0 * get_ui_scale())
     app.setFont(default_font)
+    apply_theme(app)
     install_combo_popup_fix(app)
     _load_bundled_fonts()
     window = MainWindow()

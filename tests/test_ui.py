@@ -6,19 +6,21 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from raffle.models import AppSettings
 from raffle.storage import Storage
 from raffle.ui.main_window import MainWindow
+from raffle.ui.theme import apply_theme
 from raffle.ui.widgets import CardsWidget, WheelWidget
 
 
 @pytest.fixture(scope="session")
 def qapp():
     app = QApplication.instance() or QApplication([])
+    apply_theme(app)
     yield app
 
 
@@ -83,6 +85,34 @@ def test_manual_stop_records_result(setup):
     assert w.stop_btn.isEnabled() is False
 
 
+def test_projection_keeps_manual_action_and_result(setup):
+    s, _ = setup
+    w = MainWindow(s)
+    w.show()
+    w.options_btn.click()
+    _select(w.display_combo, "manual")
+    w.fullscreen_btn.click()
+    QTest.qWait(20)
+    assert w.isFullScreen()
+    assert not w.toolbar.isVisible()
+    assert not w.controls.isVisible()
+    start_position = w.start_btn.mapToGlobal(w.start_btn.rect().center())
+
+    QTest.keyClick(w, Qt.Key_Return, Qt.ControlModifier)
+    QTest.qWait(20)
+    assert w.stop_btn.isVisible()
+    assert w.stop_btn.mapToGlobal(w.stop_btn.rect().center()) == start_position
+    QTest.keyClick(w, Qt.Key_Return, Qt.ControlModifier)
+    assert len(s.list_draws()) == 1
+
+    QTest.keyClick(w, Qt.Key_Escape)
+    QTest.qWait(20)
+    assert not w.isFullScreen()
+    assert w.options.isVisible()
+    assert w.stage._current.text() == w.current_results[0]["name"]
+    w.close()
+
+
 def test_cards_flow_and_reveal_all(setup):
     s, _ = setup
     w = MainWindow(s)
@@ -103,6 +133,9 @@ def test_cards_flow_and_reveal_all(setup):
     w.reveal_all_cards()
     QTest.qWait(30)
     assert "全部牌面" in cards.prompt.text()
+    w.reveal_btn.click()
+    assert cards.board.isHidden()
+    assert w.reveal_btn.text() == "展示所有牌"
     assert len(s.list_draws()) == 1
 
 
@@ -208,6 +241,8 @@ def test_settings_dialog_preview_and_font_choices(setup):
     # 渲染预览不报错
     dlg.preview.grab()
     dlg.close()
+    dlg.deleteLater()
+    QCoreApplication.sendPostedEvents(dlg, QEvent.DeferredDelete)
 
 
 def test_in_window_combo_dropdown(setup):

@@ -3,17 +3,20 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, Qt, QUrl
+from PySide6.QtCore import QEvent, QTimer, Qt, QUrl
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -36,14 +39,15 @@ from .import_dialog import ImportDialog
 from .roster_dialogs import RosterManagerDialog, TrashDialog
 from .safe_combo import SafeComboBox
 from .settings_dialog import SettingsDialog
+from .theme import STAGE_MUTED, STAGE_TEXT
 from .widgets import (
     CardsWidget,
     ResultLabel,
+    ResultsView,
     RollWidget,
     StageWidget,
     WheelWidget,
     load_settings_fonts,
-    make_font,
 )
 
 
@@ -113,7 +117,7 @@ class MainWindow(QMainWindow):
         self.current_results: list[dict] = []
         self.last_draw_id: int | None = None
         self.is_animating = False
-        self._fullscreen = False
+        self._was_maximized = False
         self._roster_cache: Roster | None = None
         self._cards_widget: CardsWidget | None = None
         self._cards_done = False
@@ -122,192 +126,182 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self._build_ui()
         self._apply_window_geometry()
-        self._apply_settings(initial=True)
+        self._apply_settings()
         self._reload_rosters()
+        self.primary_actions.currentWidget().setFocus()
 
     # ---------------- UI ----------------
     def _build_ui(self) -> None:
         central = QWidget(self)
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        self._layout = QVBoxLayout(central)
+        self._layout.setContentsMargins(px(20), px(10), px(20), px(12))
+        self._layout.setSpacing(px(10))
+
+        self.toolbar = QWidget()
+        toolbar = QHBoxLayout(self.toolbar)
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        toolbar.setSpacing(px(6))
+        brand = QLabel(APP_NAME)
+        brand.setProperty("role", "heading")
+        toolbar.addWidget(brand)
+        toolbar.addStretch(1)
+        for text, slot in (("名单管理", self._open_roster_manager), ("抽签记录", self._open_history)):
+            button = QPushButton(text)
+            button.setProperty("role", "quiet")
+            button.clicked.connect(slot)
+            toolbar.addWidget(button)
+        self.fullscreen_btn = QPushButton("全屏投影")
+        self.fullscreen_btn.setProperty("role", "quiet")
+        self.fullscreen_btn.setToolTip("F11 切换全屏")
+        self.fullscreen_btn.clicked.connect(self.toggle_fullscreen)
+        toolbar.addWidget(self.fullscreen_btn)
+        more_btn = QPushButton("更多")
+        more_btn.setMenu(self._menu)
+        more_btn.setAccessibleName("更多操作")
+        toolbar.addWidget(more_btn)
+        self._layout.addWidget(self.toolbar)
 
         self.stage = StageWidget(self.settings, central)
-        layout.addWidget(self.stage, 1)
+        self.exit_projection_btn = QPushButton("退出全屏")
+        self.exit_projection_btn.setProperty("role", "onStage")
+        self.exit_projection_btn.setToolTip("Esc 或 F11 退出全屏")
+        self.exit_projection_btn.clicked.connect(self.toggle_fullscreen)
+        self.exit_projection_btn.hide()
+        self.stage.header.addWidget(self.exit_projection_btn, alignment=Qt.AlignRight)
 
-        panel = QFrame(central)
-        panel.setObjectName("controlPanel")
-        panel.setStyleSheet(
-            "#controlPanel { background: #11162e; border-top: 1px solid #303b66; }"
-            f"QLabel {{ color: #e6ecff; font-size: {px(14)}px; }}"
-            f"QPushButton {{ padding: {px(7)}px {px(14)}px; font-size: {px(14)}px; min-height: {px(26)}px; }}"
-            f"QComboBox, SafeComboBox, QSpinBox {{ font-size: {px(14)}px; min-height: {px(28)}px; padding: {px(2)}px {px(6)}px; }}"
-        )
-        panel_layout = QVBoxLayout(panel)
-        panel_layout.setContentsMargins(px(14), px(10), px(14), px(10))
+        self.primary_actions = QStackedWidget()
+        self.start_btn = QPushButton("开始抽签")
+        self.start_btn.clicked.connect(self.start_draw)
+        self.stop_btn = QPushButton("停止并揭晓")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self.stop_manual)
+        self.import_btn = QPushButton("导入名单")
+        self.import_btn.clicked.connect(self._import_roster)
+        for button in (self.start_btn, self.stop_btn, self.import_btn):
+            button.setProperty("role", "primaryDraw")
+            button.setMinimumWidth(px(160))
+            self.primary_actions.addWidget(button)
+        self.stage.actions.addWidget(self.primary_actions, alignment=Qt.AlignHCenter)
+
+        self.reveal_btn = QPushButton("展示所有牌")
+        self.reveal_btn.setProperty("role", "onStage")
+        self.reveal_btn.setEnabled(False)
+        self.reveal_btn.hide()
+        self.reveal_btn.clicked.connect(self.reveal_all_cards)
+        self.stage.actions.addWidget(self.reveal_btn, alignment=Qt.AlignHCenter)
+        self._layout.addWidget(self.stage, 1)
+
+        self.controls = QWidget()
+        panel_layout = QVBoxLayout(self.controls)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
         panel_layout.setSpacing(px(8))
 
-        row1 = QHBoxLayout()
-        row1.addWidget(QLabel("名单："))
+        quick = QHBoxLayout()
+        quick.setSpacing(px(8))
+        roster_label = QLabel("名单")
         self.roster_combo = SafeComboBox()
-        self.roster_combo.setMinimumWidth(220)
+        self.roster_combo.setMinimumContentsLength(10)
+        self.roster_combo.setSizeAdjustPolicy(SafeComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.roster_combo.currentIndexChanged.connect(self._on_roster_changed)
-        row1.addWidget(self.roster_combo, 1)
-        btn_manage = QPushButton("名单管理 / 导入")
-        btn_manage.clicked.connect(self._open_roster_manager)
-        row1.addWidget(btn_manage)
-        btn_stats = QPushButton("统计")
-        btn_stats.clicked.connect(self._open_stats)
-        row1.addWidget(btn_stats)
-        panel_layout.addLayout(row1)
+        roster_label.setBuddy(self.roster_combo)
+        quick.addWidget(roster_label)
+        quick.addWidget(self.roster_combo, 3)
 
-        row2 = QHBoxLayout()
-        row2.addWidget(QLabel("抽签模式："))
+        mode_label = QLabel("模式")
         self.mode_combo = SafeComboBox()
         for key, label in MODE_LABELS.items():
             self.mode_combo.addItem(label, key)
         self.mode_combo.currentIndexChanged.connect(self._on_option_changed)
-        row2.addWidget(self.mode_combo)
+        mode_label.setBuddy(self.mode_combo)
+        quick.addSpacing(px(4))
+        quick.addWidget(mode_label)
+        quick.addWidget(self.mode_combo, 2)
 
-        row2.addWidget(QLabel("规则："))
+        self.status_label = QLabel()
+        self.status_label.setProperty("role", "muted")
+        quick.addWidget(self.status_label)
+        self.options_btn = QPushButton("抽签设置 ▸")
+        self.options_btn.setCheckable(True)
+        self.options_btn.toggled.connect(self._toggle_options)
+        quick.addWidget(self.options_btn)
+        panel_layout.addLayout(quick)
+
+        self.options = QFrame()
+        options = QGridLayout(self.options)
+        options.setContentsMargins(0, 0, 0, 0)
+        options.setHorizontalSpacing(px(8))
+        options.setVerticalSpacing(px(8))
+        options.setColumnStretch(1, 1)
+        options.setColumnStretch(3, 1)
+
         self.rule_combo = SafeComboBox()
         for key, label in RULE_LABELS.items():
             self.rule_combo.addItem(label, key)
         self.rule_combo.setCurrentIndex(1)
         self.rule_combo.currentIndexChanged.connect(self._on_option_changed)
-        row2.addWidget(self.rule_combo)
-
-        self.count_label = QLabel("人数：")
-        row2.addWidget(self.count_label)
+        self.display_combo = SafeComboBox()
+        self.display_combo.currentIndexChanged.connect(self._on_option_changed)
         self.count_spin = QSpinBox()
         self.count_spin.setRange(1, 99999)
         self.count_spin.setValue(1)
         self.count_spin.valueChanged.connect(self._on_option_changed)
-        row2.addWidget(self.count_spin)
-
-        self.group_label = QLabel("分组：")
-        row2.addWidget(self.group_label)
         self.group_combo = SafeComboBox()
-        self.group_combo.setMinimumWidth(100)
+        self.group_combo.setMinimumContentsLength(7)
+        self.group_combo.setSizeAdjustPolicy(SafeComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.group_combo.currentIndexChanged.connect(self._on_option_changed)
-        row2.addWidget(self.group_combo)
-
-        self.group_size_label = QLabel("每组人数(0=按组数)：")
-        row2.addWidget(self.group_size_label)
         self.group_size_spin = QSpinBox()
         self.group_size_spin.setRange(0, 9999)
-        self.group_size_spin.setValue(0)
+        self.group_size_spin.setSpecialValueText("按组数")
         self.group_size_spin.valueChanged.connect(self._on_option_changed)
-        row2.addWidget(self.group_size_spin)
+        self.rule_label = QLabel("规则")
+        self.count_label = QLabel("抽取人数")
+        self.group_label = QLabel("候选分组")
+        self.group_size_label = QLabel("每组人数")
+        for label, field, row, col in (
+            (self.rule_label, self.rule_combo, 0, 0),
+            (QLabel("展示方式"), self.display_combo, 0, 2),
+            (self.count_label, self.count_spin, 1, 0),
+            (self.group_label, self.group_combo, 1, 2),
+            (self.group_size_label, self.group_size_spin, 1, 2),
+        ):
+            label.setBuddy(field)
+            options.addWidget(label, row, col)
+            options.addWidget(field, row, col + 1)
+        self.options.hide()
+        panel_layout.addWidget(self.options)
 
-        row2.addWidget(QLabel("展示："))
-        self.display_combo = SafeComboBox()
-        self.display_combo.currentIndexChanged.connect(self._on_option_changed)
-        row2.addWidget(self.display_combo)
-        row2.addStretch(1)
-        panel_layout.addLayout(row2)
-
-        row3 = QHBoxLayout()
-        self.start_btn = QPushButton("开始抽签")
-        self.start_btn.setObjectName("startButton")
-        self.start_btn.setStyleSheet(
-            "#startButton { background: #e6b422; color: #141414; font-weight: bold;"
-            f" font-size: {px(17)}px; padding: {px(10)}px {px(28)}px; border-radius: 6px; }}"
-            "#startButton:disabled { background: #5a5f73; color: #aab; }"
-        )
-        self.start_btn.clicked.connect(self.start_draw)
-        row3.addWidget(self.start_btn)
-
-        self.stop_btn = QPushButton("停止")
-        self.stop_btn.setStyleSheet(
-            f"QPushButton {{ background: #c0392b; color: white; font-weight: bold; padding: {px(10)}px {px(24)}px; }}"
-            "QPushButton:disabled { background: #555; color: #999; }"
-        )
-        self.stop_btn.setEnabled(False)
-        self.stop_btn.clicked.connect(self.stop_manual)
-        row3.addWidget(self.stop_btn)
-
-        self.redraw_btn = QPushButton("重新抽签")
-        self.redraw_btn.clicked.connect(self.redraw_draw)
-        row3.addWidget(self.redraw_btn)
-
-        self.reveal_btn = QPushButton("展示所有牌")
-        self.reveal_btn.setEnabled(False)
-        self.reveal_btn.clicked.connect(self.reveal_all_cards)
-        row3.addWidget(self.reveal_btn)
-
-        self.history_btn = QPushButton("抽签记录")
-        self.history_btn.clicked.connect(self._open_history)
-        row3.addWidget(self.history_btn)
-
-        row3.addStretch(1)
-        self.status_label = QLabel("准备就绪")
-        self.status_label.setStyleSheet("color: #a9b8e8;")
-        row3.addWidget(self.status_label)
-        panel_layout.addLayout(row3)
-
-        layout.addWidget(panel)
+        self._layout.addWidget(self.controls)
         self.setCentralWidget(central)
 
+    def _toggle_options(self, expanded: bool) -> None:
+        self.options_btn.setText("抽签设置 ▾" if expanded else "抽签设置 ▸")
+        self.options.setVisible(expanded)
+
     def _build_menu(self) -> None:
-        bars = self.menuBar()
-        m_file = bars.addMenu("文件(&F)")
-        a_import = QAction("导入名单…", self)
-        a_import.triggered.connect(self._import_roster)
-        m_file.addAction(a_import)
-        a_manage = QAction("名单管理…", self)
-        a_manage.triggered.connect(self._open_roster_manager)
-        m_file.addAction(a_manage)
-        m_file.addSeparator()
-        a_recycle = QAction("回收站…", self)
-        a_recycle.triggered.connect(lambda: TrashDialog(self.storage, self).exec())
-        m_file.addAction(a_recycle)
-        m_file.addSeparator()
-        a_quit = QAction("退出", self)
-        a_quit.triggered.connect(self.close)
-        m_file.addAction(a_quit)
+        self._menu = QMenu(self)
+        self._menu.addAction("导入名单…", self._import_roster)
+        self._menu.addAction("抽签统计…", self._open_stats)
+        self._menu.addAction("回收站…", lambda: TrashDialog(self.storage, self).exec())
+        self._menu.addSeparator()
+        self._menu.addAction("开始新一轮（清空已抽名单）", self._new_round)
+        self._menu.addAction("重新抽签…", self.redraw_draw)
+        self._menu.addSeparator()
+        self._menu.addAction("设置…", self._open_settings)
+        self._menu.addAction("公平性与使用说明", self._show_help)
+        self._menu.addAction("关于", self._show_about)
+        self._menu.addSeparator()
+        self._menu.addAction("退出", self.close)
+        for text, shortcut, slot in (
+            ("舞台主操作", "Ctrl+Return", self._activate_primary),
+            ("切换全屏", "F11", self.toggle_fullscreen),
+        ):
+            action = QAction(text, self)
+            action.setShortcut(QKeySequence(shortcut))
+            action.triggered.connect(slot)
+            self.addAction(action)
 
-        m_draw = bars.addMenu("抽签(&D)")
-        a_start = QAction("开始抽签", self)
-        a_start.setShortcut(QKeySequence("Ctrl+Return"))
-        a_start.triggered.connect(self.start_draw)
-        m_draw.addAction(a_start)
-        a_stop = QAction("停止", self)
-        a_stop.triggered.connect(self.stop_manual)
-        m_draw.addAction(a_stop)
-        m_draw.addSeparator()
-        a_new = QAction("开始新一轮（清空已抽名单）", self)
-        a_new.triggered.connect(self._new_round)
-        m_draw.addAction(a_new)
-        a_redraw = QAction("重新抽签…", self)
-        a_redraw.triggered.connect(self.redraw_draw)
-        m_draw.addAction(a_redraw)
-        m_draw.addSeparator()
-        a_history = QAction("抽签记录…", self)
-        a_history.triggered.connect(self._open_history)
-        m_draw.addAction(a_history)
-        a_stats = QAction("抽签统计…", self)
-        a_stats.triggered.connect(self._open_stats)
-        m_draw.addAction(a_stats)
-
-        m_view = bars.addMenu("视图(&V)")
-        a_full = QAction("切换全屏 / 窗口", self)
-        a_full.setShortcut(QKeySequence("F11"))
-        a_full.triggered.connect(self.toggle_fullscreen)
-        m_view.addAction(a_full)
-
-        m_set = bars.addMenu("设置(&S)")
-        a_settings = QAction("设置…", self)
-        a_settings.triggered.connect(self._open_settings)
-        m_set.addAction(a_settings)
-
-        m_help = bars.addMenu("帮助(&H)")
-        a_fair = QAction("公平性与使用说明", self)
-        a_fair.triggered.connect(self._show_help)
-        m_help.addAction(a_fair)
-        a_about = QAction("关于", self)
-        a_about.triggered.connect(self._show_about)
-        m_help.addAction(a_about)
+    def _activate_primary(self) -> None:
+        self.primary_actions.currentWidget().click()
 
     # ---------------- window ----------------
     def _target_geometry(self) -> tuple[int, int, int, int]:
@@ -330,46 +324,59 @@ class MainWindow(QMainWindow):
 
     def toggle_fullscreen(self) -> None:
         if self.isFullScreen():
-            self.showNormal()
-            self._apply_window_geometry()
+            move_focus = self.exit_projection_btn.hasFocus()
+            if self._was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+            if move_focus:
+                self.fullscreen_btn.setFocus()
         else:
+            move_focus = self.fullscreen_btn.hasFocus()
+            self._was_maximized = self.isMaximized()
             self.showFullScreen()
+            if move_focus:
+                self.exit_projection_btn.setFocus()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            fullscreen = self.isFullScreen()
+            self.toolbar.setVisible(not fullscreen)
+            self.controls.setVisible(not fullscreen)
+            self.exit_projection_btn.setVisible(fullscreen)
+            self.stage.set_projection(fullscreen)
+            margins = (0, 0, 0, 0) if fullscreen else (px(20), px(10), px(20), px(12))
+            self._layout.setContentsMargins(*margins)
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key_Escape and self.isFullScreen():
-            self.showNormal()
-            self._apply_window_geometry()
+            self.toggle_fullscreen()
             return
         super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
+        self.pending = None
         self.audio.apply(AppSettings(music=None))
         self.storage.close()
         super().closeEvent(event)
 
     # ---------------- settings & audio ----------------
-    def _apply_settings(self, initial: bool = False) -> None:
+    def _apply_settings(self) -> None:
         load_settings_fonts(self.settings)
         self.stage.update_settings(self.settings)
-        self.stage.title_label.setFont(
-            make_font(
-                self.settings,
-                self.settings.title_font_size,
-                bold=self.settings.title_bold,
-            )
-        )
         self.audio.apply(self.settings)
-        if initial:
-            self._show_message("请选择名单并点击“开始抽签”")
-        else:
-            self._show_message("设置已保存")
         self._set_title()
 
     def _open_settings(self) -> None:
+        if self.is_animating:
+            QMessageBox.information(self, "请稍候", "当前抽签尚未结束。")
+            return
         dlg = SettingsDialog(self.storage, self)
-        if dlg.exec() == SettingsDialog.Accepted:
+        accepted = dlg.exec() == SettingsDialog.Accepted
+        dlg.deleteLater()
+        if accepted:
             self.settings = self.storage.load_settings()
-            self._set_title()
             self._apply_settings()
             self._reload_rosters(select_id=self._current_roster_id())
 
@@ -387,7 +394,7 @@ class MainWindow(QMainWindow):
             "• 不重复抽签会在当前一轮中排除已抽中的人；点击“重新抽签”或切换条件会开启新一轮，并保留旧记录。\n"
             "• 每次结果自动写入本地日志，可在“抽签记录”中查看与导出。\n"
             "• 名单上锁后可照常抽签和导出；忘记密码无法绕过，只能从备份恢复或删除重建。\n"
-            "• 窗口尺寸不会超过当前显示器，全屏时按 Esc 或 F11 退出。",
+            "• Ctrl+Enter 执行舞台上的主操作。按 F11 切换全屏，也可按 Esc 退出全屏。",
         )
 
     def _show_about(self) -> None:
@@ -397,15 +404,41 @@ class MainWindow(QMainWindow):
             f"{APP_NAME} {__version__}\n\n离线、公平、可回溯的抽签工具。\n数据仅保存在本机。",
         )
 
-    def _show_message(self, text: str) -> None:
-        self.stage.set_content(self._make_result_label(self.settings))
-        widget = self.stage._current
-        if isinstance(widget, ResultLabel):
-            widget.apply_font(max(28, int(self.settings.name_font_size * 0.55)))
-            widget.setText(text)
+    def _show_ready(self, subtitle: str = "") -> None:
+        roster = self._roster_cache
+        ready = bool(roster and roster.members)
+        if ready and not subtitle:
+            population = self._candidate_pool(roster, self.mode_combo.currentData())
+            subtitle = f"{len(population)} 位候选人"
+        elif not ready and not subtitle:
+            subtitle = "导入成员名单后即可开始抽签" if roster is None else "这个名单还没有成员"
 
-    def _make_result_label(self, settings: AppSettings) -> ResultLabel:
-        return ResultLabel(settings)
+        intro = QWidget()
+        layout = QVBoxLayout(intro)
+        layout.setContentsMargins(0, 0, 0, px(10))
+        layout.setSpacing(px(6))
+        layout.setAlignment(Qt.AlignBottom)
+        for text, size, color, weight in (
+            (roster.name if roster else "还没有名单", 46, STAGE_TEXT, 700),
+            (subtitle, 16, STAGE_MUTED, 400),
+        ):
+            label = QLabel(text)
+            label.setAlignment(Qt.AlignCenter)
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            label.setStyleSheet(
+                f"background: transparent; color: {color}; font-size: {px(size)}px; font-weight: {weight};"
+            )
+            layout.addWidget(label)
+        self.stage.set_content(intro)
+        self._show_primary(self.start_btn if ready else self.import_btn)
+
+    def _show_primary(self, button: QPushButton) -> None:
+        had_focus = self.primary_actions.currentWidget().hasFocus()
+        self.primary_actions.setCurrentWidget(button)
+        if had_focus:
+            button.setFocus()
 
     # ---------------- roster ----------------
     def _reload_rosters(self, select_id: int | None = None) -> None:
@@ -418,7 +451,7 @@ class MainWindow(QMainWindow):
             lock = " 🔒" if r.locked else ""
             self.roster_combo.addItem(f"{r.name}（{r.member_count} 人）{lock}", r.id)
         if not rosters:
-            self.roster_combo.addItem("（暂无名单，请点击“名单管理 / 导入”）", None)
+            self.roster_combo.addItem("暂无名单", None)
         if select_id is not None:
             idx = self.roster_combo.findData(select_id)
             if idx >= 0:
@@ -443,12 +476,7 @@ class MainWindow(QMainWindow):
         self._reset_stage_widget()
         self._reload_groups(roster)
         self._update_option_state()
-        if roster and roster.members:
-            self._show_message(f"{roster.name}\n共 {roster.member_count} 人，请点击“开始抽签”")
-        elif roster:
-            self._show_message(f"{roster.name} 暂无成员，请先导入或编辑名单")
-        else:
-            self._show_message("请先导入名单")
+        self._show_ready()
         self._update_status()
 
     def _reload_groups(self, roster: Roster | None) -> None:
@@ -470,8 +498,8 @@ class MainWindow(QMainWindow):
             return
         self._reset_session()
         self._reset_stage_widget()
-        self._show_message("已开始新一轮，所有候选人重新参与抽取")
         self._update_option_state()
+        self._show_ready("新一轮已开始，所有候选人重新参与抽签")
         self._update_status()
 
     def _reset_stage_widget(self) -> None:
@@ -482,6 +510,7 @@ class MainWindow(QMainWindow):
         self.current_results = []
         self.stop_btn.setEnabled(False)
         self.reveal_btn.setEnabled(False)
+        self.reveal_btn.hide()
 
     def _open_roster_manager(self) -> None:
         if self.is_animating:
@@ -520,28 +549,38 @@ class MainWindow(QMainWindow):
         if self.is_animating:
             return
         self._reset_session()
-        self._update_option_state()
         self._reset_stage_widget()
-        roster = self._current_roster()
-        if roster and roster.members:
-            self._show_message(f"{roster.name}\n共 {roster.member_count} 人，请点击“开始抽签”")
+        self._update_option_state()
+        self._show_ready()
         self._update_status()
 
     def _update_option_state(self, allow_display_change: bool = True) -> None:
         mode = self.mode_combo.currentData()
         count = self._effective_count()
         is_single = mode == "single"
-        self.count_spin.setEnabled(not is_single)
-        self.count_label.setText("组数：" if mode == "random_groups" else "人数：")
+        by_size = mode == "random_groups" and self.group_size_spin.value() > 0
+        self.count_spin.setEnabled(not is_single and not by_size)
+        self.count_label.setText("组数" if mode == "random_groups" else "抽取人数")
+        self.count_label.setVisible(not is_single)
+        self.count_spin.setVisible(not is_single)
         self.group_label.setVisible(mode == "group")
         self.group_combo.setVisible(mode == "group")
         self.group_size_label.setVisible(mode == "random_groups")
         self.group_size_spin.setVisible(mode == "random_groups")
+        self.rule_label.setVisible(mode != "random_groups")
+        self.rule_combo.setVisible(mode != "random_groups")
         self.rule_combo.setEnabled(mode != "random_groups")
-        self.start_btn.setText(
-            "随机分组" if mode == "random_groups"
-            else ("继续抽签" if (mode == "continuous" and self.session_active) else "开始抽签")
-        )
+        self.group_combo.setEnabled(mode == "group")
+        self.group_size_spin.setEnabled(mode == "random_groups")
+        if mode == "random_groups":
+            action = "再次分组" if self.current_results else "随机分组"
+        elif self.session_active:
+            action = "继续抽签"
+        elif self.current_results:
+            action = "再抽一次"
+        else:
+            action = "开始抽签"
+        self.start_btn.setText(action)
         # 重建展示方式选项，过滤不兼容项
         current = self.display_combo.currentData()
         if allow_display_change:
@@ -558,19 +597,13 @@ class MainWindow(QMainWindow):
             self.display_combo.blockSignals(False)
 
     def _update_status(self) -> None:
-        roster = self._current_roster()
-        if not roster:
-            self.status_label.setText("暂无名单")
-            return
-        text = f"候选 {roster.member_count} 人"
         mode = self.mode_combo.currentData()
         rule = self.rule_combo.currentData()
-        if mode == "group":
-            gid = self.group_combo.currentData()
-            text = f"{roster.name} · 分组候选 {sum(1 for m in roster.members if m.group_id == gid)} 人"
-        if rule == "norepeat" and mode in ("single", "multi", "continuous", "group"):
-            text += f" · 本轮已抽 {len(self.session_used)} 人"
+        text = f"本轮已抽 {len(self.session_used)} 人" if self._roster_cache and rule == "norepeat" and mode != "random_groups" else ""
         self.status_label.setText(text)
+        self.status_label.setVisible(bool(text))
+        display = self.display_combo.currentText()
+        self.options_btn.setToolTip(display if mode == "random_groups" else f"{self.rule_combo.currentText()}，{display}")
 
     # ---------------- draw logic ----------------
     def _candidate_pool(self, roster: Roster, mode: str) -> list:
@@ -591,7 +624,7 @@ class MainWindow(QMainWindow):
     def _check_ready(self) -> Roster | None:
         roster = self._current_roster()
         if not roster:
-            QMessageBox.information(self, "暂无名单", "请先在“名单管理 / 导入”中导入名单。")
+            QMessageBox.information(self, "暂无名单", "请先导入名单。")
             return None
         if not roster.members:
             QMessageBox.information(self, "名单为空", "当前名单没有成员，请先导入或编辑名单。")
@@ -673,12 +706,12 @@ class MainWindow(QMainWindow):
                 self,
                 "候选人不足",
                 f"需要抽取 {count} 人，但当前可用候选人仅剩 {len(available)} 人。\n"
-                "不重复模式下可以点击“重新抽签”或菜单“开始新一轮”重置本轮。",
+                "不重复模式下可在「更多」中选择「开始新一轮」重置本轮。",
             )
             return
         pending = {
             "roster": roster, "mode": mode, "rule": rule, "display": display,
-            "population": population, "count": count, "available_names": [m.name for m in available],
+            "population": population, "count": count, "available": available,
         }
         self._start_animation(pending)
 
@@ -690,19 +723,16 @@ class MainWindow(QMainWindow):
         self._cards_done = False
         display = pending["display"]
         mode = pending["mode"]
-        self._set_busy(True)
-        self.stop_btn.setEnabled(display == "manual")
-        self.reveal_btn.setEnabled(False)
+        self._set_busy(True, manual=display == "manual")
 
         if display == "cards":
             # 翻牌通过用户选牌得到结果，候选在洗牌前确定
-            names = list(pending["available_names"])
-            self._set_busy(True)
+            names = [member.name for member in pending["available"]]
             self.is_animating = True
             widget = CardsWidget(self.settings)
             self._cards_widget = widget
             widget.finished.connect(self._on_cards_finished)
-            self.stage.set_content(widget)
+            self.stage.set_content(widget, expanded=True)
             widget.start(names, pending["count"])
             return
 
@@ -721,12 +751,13 @@ class MainWindow(QMainWindow):
                 return
             results = self._make_results_from_members(picked)
             pending["precomputed"] = results
-            names = [m.name for m in pending["population"]]
+            available = pending["available"]
+            names = [member.name for member in available]
             # 使用对象身份定位索引，避免同名重复项定位错误
-            idx = next(i for i, m in enumerate(pending["population"]) if m is picked[0])
+            idx = next(i for i, member in enumerate(available) if member is picked[0])
             widget = WheelWidget(self.settings)
             widget.finished.connect(lambda w=widget, p=pending: self._finish_draw(p))
-            self.stage.set_content(widget)
+            self.stage.set_content(widget, "转盘旋转中", expanded=True)
             widget.start_spin(names, idx, int(self.settings.wheel_duration * 1000))
             self.is_animating = True
             return
@@ -744,10 +775,10 @@ class MainWindow(QMainWindow):
         if mode == "random_groups":
             roll_names = [m.name for m in pending["population"]]
         else:
-            roll_names = pending["available_names"]
+            roll_names = [member.name for member in pending["available"]]
         widget = RollWidget(self.settings)
         widget.apply_font(self.settings.name_font_size)
-        self.stage.set_content(widget)
+        self.stage.set_content(widget, "正在分组" if mode == "random_groups" else "正在抽签")
         if mode == "random_groups":
             # 随机分组没有“手动停止”的语义，按自动滚动时长动画后直接展示
             duration_ms = int(self.settings.auto_duration * 1000)
@@ -783,8 +814,8 @@ class MainWindow(QMainWindow):
             except DrawError as exc:
                 self._set_busy(False)
                 self.is_animating = False
+                self._show_ready()
                 QMessageBox.warning(self, "无法抽取", str(exc))
-                self._update_option_state()
                 return
         self._finish_draw(pending)
 
@@ -803,12 +834,13 @@ class MainWindow(QMainWindow):
         self._cards_done = True
         self.is_animating = False
         self._record_and_show(pending, results, keep_widget=True)
+        self.reveal_btn.setText("展示所有牌")
         self.reveal_btn.setEnabled(True)
-        # 翻牌组件保留在舞台上，直到用户再次开始或展示全部牌
-        self._set_busy(False)
-        self.reveal_btn.setEnabled(True)
+        self.reveal_btn.show()
 
     def _finish_draw(self, pending: dict) -> None:
+        if not self.is_animating or self.pending is not pending:
+            return
         results = pending.get("precomputed")
         if results is None:
             try:
@@ -816,22 +848,11 @@ class MainWindow(QMainWindow):
             except DrawError as exc:
                 self.is_animating = False
                 self._set_busy(False)
+                self._show_ready()
                 QMessageBox.warning(self, "无法抽取", str(exc))
                 return
         self.is_animating = False
         self._record_and_show(pending, results)
-
-    def _format_results(self, pending: dict, results: list[dict]) -> list[str]:
-        mode = pending["mode"]
-        if mode == "random_groups":
-            groups = pending.get("groups") or []
-            if not groups:
-                names = {}
-                for item in results:
-                    names.setdefault(item.get("group") or "未分组", []).append(item["name"])
-                groups = [{"name": g, "members": ns} for g, ns in names.items()]
-            return [f"{g['name']}：{'、'.join(g['members'])}" for g in groups]
-        return [item["name"] for item in results]
 
     def _record_and_show(self, pending: dict, results: list[dict], keep_widget: bool = False) -> None:
         roster = pending["roster"]
@@ -856,51 +877,52 @@ class MainWindow(QMainWindow):
             self.session_active = True
         self.current_results = results
 
-        label = ResultLabel(self.settings)
-        lines = self._format_results(pending, results)
-        if mode == "random_groups":
-            count = len(lines)
-            size = int(max(22, self.settings.name_font_size * min(0.75, 1.8 / (count ** 0.5))))
-            label.apply_font(size)
-            label.setText("\n".join(lines))
+        names = [item["name"] for item in results]
+        groups = pending.get("groups") or []
+        caption = f"分组完成 · {len(groups)} 组" if groups else f"抽签结果 · {len(names)} 人"
+        if keep_widget:
+            self.stage.set_expanded(len(names) > 1)
+            self.stage.set_caption(caption, revealed=True)
+        elif len(names) <= 6 and not groups:
+            size = None if len(names) == 1 else max(18, round(self.settings.name_font_size * 0.64))
+            label = ResultLabel(self.settings, font_size=size)
+            label.setText("　".join(names))
+            self.stage.set_content(label, "抽中" if len(names) == 1 else caption, revealed=True)
         else:
-            label.show_names(lines)
-        if not keep_widget:
-            self.stage.set_content(label)
+            self.stage.set_content(ResultsView(self.settings, names, groups), caption, expanded=True, revealed=True)
         self.audio.play_sfx(self.settings)
         self._set_busy(False)
         self.pending = pending
-        self._update_option_state(allow_display_change=False)
-        self._update_status()
 
-    def _set_busy(self, busy: bool) -> None:
+    def _set_busy(self, busy: bool, *, manual: bool = False) -> None:
         for w in (
             self.roster_combo, self.mode_combo, self.rule_combo,
             self.count_spin, self.group_combo, self.group_size_spin, self.display_combo,
         ):
             w.setEnabled(not busy)
-        self.start_btn.setEnabled(not busy)
-        self.redraw_btn.setEnabled(not busy)
         if busy:
+            self.stop_btn.setEnabled(manual)
+            self._show_primary(self.stop_btn if manual else self.start_btn)
+            self.start_btn.setEnabled(False)
             self.reveal_btn.setEnabled(False)
+            self.reveal_btn.hide()
         else:
+            self.start_btn.setEnabled(True)
+            self._show_primary(self.start_btn)
+            self.stop_btn.setEnabled(False)
             self._update_option_state(allow_display_change=False)
             self._update_status()
-        if not busy:
-            # 确保被选项在模式下仍然可用
-            self._enable_option_widgets()
-            self.stop_btn.setEnabled(False)
-
-    def _enable_option_widgets(self) -> None:
-        mode = self.mode_combo.currentData()
-        self.rule_combo.setEnabled(mode != "random_groups")
-        self.count_spin.setEnabled(mode != "single")
-        self.group_combo.setEnabled(mode == "group")
-        self.group_size_spin.setEnabled(mode == "random_groups")
 
     def reveal_all_cards(self) -> None:
         if self._cards_widget is not None and self._cards_done:
-            self._cards_widget.show_all_cards()
+            if self._cards_widget.board.isHidden():
+                self._cards_widget.show_all_cards()
+                self.stage.set_expanded(True)
+                self.reveal_btn.setText("返回抽签结果")
+            else:
+                self._cards_widget.show_results()
+                self.stage.set_expanded(len(self.current_results) > 1)
+                self.reveal_btn.setText("展示所有牌")
 
     def redraw_draw(self) -> None:
         if self.is_animating:
@@ -923,10 +945,6 @@ class MainWindow(QMainWindow):
 
 
 def run() -> int:
-    import sys
+    from ..main import main
 
-    app = QApplication(sys.argv)
-    app.setApplicationName(APP_NAME)
-    window = MainWindow()
-    window.show()
-    return app.exec()
+    return main()
