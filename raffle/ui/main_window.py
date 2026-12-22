@@ -733,16 +733,13 @@ class MainWindow(QMainWindow):
         self.stage.set_content(widget)
         if mode == "random_groups":
             # 随机分组没有“手动停止”的语义，按自动滚动时长动画后直接展示
-            if display == "manual":
-                pending["manual_simple"] = True
             duration_ms = int(self.settings.auto_duration * 1000)
+            self.is_animating = True
             if display == "manual":
                 widget.start_rolling(roll_names, 0, manual=True)
-                self.is_animating = True
             else:
                 widget.finished.connect(lambda p=pending: self._finish_draw(p))
                 widget.start_rolling(roll_names, duration_ms, manual=False)
-                self.is_animating = True
         elif display == "manual":
             self.is_animating = True
             widget.start_rolling(roll_names, 0, manual=True)
