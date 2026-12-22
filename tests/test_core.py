@@ -63,10 +63,22 @@ def test_parse_text_groups_and_unmatched():
     assert unmatched == 1  # 李四 无数字
 
     items, unmatched = parse_import(
+        text="[A组]\n张三2510\n李四",
+        group_mode="heading",
+        regex=r"(\d+)$",
+        keep_unmatched=True,
+    )
+    assert [(i.name, i.group) for i in items] == [("2510", "A组"), ("李四", "A组")]
+    assert unmatched == 1
+
+    items, unmatched = parse_import(
         text="张三\t一组\n李四\t二组",
         group_mode="two_columns",
+        regex=r"(\d+)$",
+        keep_unmatched=True,
     )
     assert [(i.name, i.group) for i in items] == [("张三", "一组"), ("李四", "二组")]
+    assert unmatched == 2
 
 
 def test_parse_table_range_and_docx(tmp_path: Path):
@@ -118,6 +130,10 @@ def test_parse_range_validation():
     assert parse_range("B2") == (2, 2, 2, 2)
     with pytest.raises(ValueError):
         parse_range("not-a-range")
+    with pytest.raises(ValueError):
+        parse_range("A0")
+    with pytest.raises(ValueError):
+        parse_range("A1:B0")
 
 
 # ---------------- draw ----------------

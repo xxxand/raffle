@@ -179,6 +179,8 @@ def parse_range(cell_range: str) -> tuple[int, int, int, int]:
     row1 = int(r1)
     col2 = _col_to_num(c2) if c2 else col1
     row2 = int(r2) if r2 else row1
+    if row1 < 1 or row2 < 1:
+        raise ValueError(f"无效的单元格范围：{cell_range}")
     return min(col1, col2), min(row1, row2), max(col1, col2), max(row1, row2)
 
 
@@ -288,10 +290,12 @@ def parse_import(
         grouped = apply_grouping(lines, group_mode, group_size, two_column_regex)
         if regex:
             for item in grouped:
-                value = apply_regex(item.name, regex)
-                if value is None or not value:
-                    item.name = ""  # type: ignore[assignment]
+                original_name = item.name
+                value = apply_regex(original_name, regex)
+                if not value:
                     unmatched += 1
+                    if not keep_unmatched:
+                        item.name = ""
                 else:
                     item.name = value
             grouped = [it for it in grouped if it.name]
