@@ -81,6 +81,7 @@ class AppSettings:
     default_display: str = "auto"
     window_width: int = 1280
     window_height: int = 800
+    ui_scale: float = 0.0  # 0 表示自动（WSLg 下读取 Windows 缩放，其余由 Qt 处理）
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -95,6 +96,10 @@ class AppSettings:
         settings.wheel_duration = max(0.1, float(settings.wheel_duration))
         settings.music_volume = clamp_int(settings.music_volume, 0, 100)
         settings.sfx_volume = clamp_int(settings.sfx_volume, 0, 100)
+        try:
+            settings.ui_scale = max(0.0, min(3.0, float(settings.ui_scale)))
+        except (TypeError, ValueError):
+            settings.ui_scale = 0.0
         return settings
 
 

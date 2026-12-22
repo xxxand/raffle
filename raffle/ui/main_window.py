@@ -138,8 +138,9 @@ class MainWindow(QMainWindow):
         panel.setObjectName("controlPanel")
         panel.setStyleSheet(
             "#controlPanel { background: #11162e; border-top: 1px solid #303b66; }"
-            "QLabel { color: #e6ecff; }"
-            "QPushButton { padding: 6px 12px; }"
+            "QLabel { color: #e6ecff; font-size: 14px; }"
+            "QPushButton { padding: 7px 14px; font-size: 14px; min-height: 26px; }"
+            "QComboBox, QSpinBox { font-size: 14px; min-height: 28px; padding: 2px 6px; }"
         )
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(14, 10, 14, 10)

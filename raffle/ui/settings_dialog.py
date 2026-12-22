@@ -196,6 +196,14 @@ class SettingsDialog(QDialog):
         self.win_h = QSpinBox()
         self.win_h.setRange(480, 2160)
         form.addRow("默认窗口高度（会按屏幕缩小）：", self.win_h)
+        self.ui_scale = QDoubleSpinBox()
+        self.ui_scale.setRange(0.0, 3.0)
+        self.ui_scale.setSingleStep(0.05)
+        self.ui_scale.setDecimals(2)
+        self.ui_scale.setSpecialValueText("自动（WSLg 读取 Windows 缩放）")
+        self.ui_scale.setSuffix(" 倍")
+        self.ui_scale.setToolTip("界面整体缩放，修改后重启程序生效。默认自动。")
+        form.addRow("界面缩放（重启生效）：", self.ui_scale)
 
         bundle_row = QHBoxLayout()
         exp = QPushButton("导出全套配置（含资源/名单/历史）…")
@@ -335,6 +343,7 @@ class SettingsDialog(QDialog):
         self.name_bold.setChecked(s.name_bold)
         self.win_w.setValue(s.window_width)
         self.win_h.setValue(s.window_height)
+        self.ui_scale.setValue(s.ui_scale)
 
     def _update_color_ui(self) -> None:
         r, g, b = self._color
@@ -377,12 +386,17 @@ class SettingsDialog(QDialog):
                 "name_bold": self.name_bold.isChecked(),
                 "window_width": self.win_w.value(),
                 "window_height": self.win_h.value(),
+                "ui_scale": self.ui_scale.value(),
             }
         )
         return AppSettings.from_dict(data)
 
     def _save(self) -> None:
-        self.storage.save_settings(self.settings_from_form())
+        old_scale = self.storage.load_settings().ui_scale
+        new_settings = self.settings_from_form()
+        self.storage.save_settings(new_settings)
+        if abs(new_settings.ui_scale - old_scale) > 0.001:
+            QMessageBox.information(self, "界面缩放", "界面缩放将在重启程序后生效。")
         self.accept()
 
     def _export_bundle(self) -> None:
