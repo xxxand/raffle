@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from raffle.models import AppSettings
+from raffle.storage import Storage
+from raffle.ui.main_window import MainWindow
+from raffle.ui.widgets import CardsWidget, WheelWidget
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+@pytest.fixture()
+def setup(qapp, tmp_path: Path):
+    s = Storage(tmp_path / "data")
+    s.save_settings(AppSettings(auto_duration=0.0, wheel_duration=0.2))
+    rid = s.create_roster("测试名单")
+    s.replace_members(
+        rid,
+        [(f"人{i}", f"人{i}", f"组{i % 2}") for i in range(6)],
+    )
+    return s, rid
+
+
+def _select(combo, data):
+    idx = combo.findData(data)
+    assert idx >= 0
+    combo.setCurrentIndex(idx)
+
+
+def _grid_buttons(widget):
+    return [
+        widget._grid.itemAt(i).widget()
+        for i in range(widget._grid.count())
+        if widget._grid.itemAt(i).widget() is not None
+    ]
+
+
+def test_auto_single_draw_and_norepeat(setup):
+    s, rid = setup
+    w = MainWindow(s)
+    w.show()
+    _select(w.mode_combo, "single")
+    _select(w.display_combo, "auto")
+    w.start_draw()
+    QTest.qWait(100)
+    assert len(w.current_results) == 1
+    assert len(s.list_draws()) == 1
+    first = w.current_results[0]["name"]
+    w.start_draw()
+    QTest.qWait(100)
+    assert w.current_results[0]["name"] != first
+    assert len(s.list_draws()) == 2
+    w._reset_stage_widget()
+
+
+def test_manual_stop_records_result(setup):
+    s, _ = setup
+    w = MainWindow(s)
+    w.show()
+    _select(w.mode_combo, "single")
+    _select(w.display_combo, "manual")
+    w.start_draw()
+    assert w.stop_btn.isEnabled()
+    assert w.is_animating
+    QTest.qWait(60)
+    w.stop_manual()
+    QTest.qWait(30)
+    assert len(w.current_results) == 1
+    assert len(s.list_draws()) == 1
+    assert w.stop_btn.isEnabled() is False
+
+
+def test_cards_flow_and_reveal_all(setup):
+    s, _ = setup
+    w = MainWindow(s)
+    w.show()
+    _select(w.mode_combo, "single")
+    _select(w.display_combo, "cards")
+    w.start_draw()
+    QTest.qWait(30)
+    cards = w.stage._current
+    assert isinstance(cards, CardsWidget)
+    assert w.reveal_btn.isEnabled() is False
+    buttons = _grid_buttons(cards)
+    assert len(buttons) == 6
+    buttons[0].click()
+    QTest.qWait(50)
+    assert len(w.current_results) == 1
+    assert w.reveal_btn.isEnabled()
+    w.reveal_all_cards()
+    QTest.qWait(30)
+    assert "全部牌面" in cards.prompt.text()
+    assert len(s.list_draws()) == 1
+
+
+def test_random_groups_and_group_mode(setup):
+    s, _ = setup
+    w = MainWindow(s)
+    w.show()
+    _select(w.mode_combo, "random_groups")
+    w.count_spin.setValue(3)
+    _select(w.display_combo, "auto")
+    w.start_draw()
+    QTest.qWait(100)
+    assert len(w.current_results) == 6
+    assert {r["group"] for r in w.current_results} == {"第1组", "第2组", "第3组"}
+    # 随机分组不计入“被抽中次数”
+    assert s.stats() == []
+
+    _select(w.mode_combo, "group")
+    w.count_spin.setValue(1)
+    _select(w.display_combo, "auto")
+    w.start_draw()
+    QTest.qWait(100)
+    assert len(w.current_results) == 1
+    assert w.current_results[0]["group"] in ("组0", "组1")
+
+
+def test_continuous_norepeat_exhaustion(setup, monkeypatch):
+    monkeypatch.setattr("raffle.ui.main_window.QMessageBox.warning", lambda *a, **k: None)
+    s, _ = setup
+    w = MainWindow(s)
+    w.show()
+    _select(w.mode_combo, "continuous")
+    _select(w.display_combo, "manual")
+    w.count_spin.setValue(2)
+    for _ in range(3):
+        w.start_draw()
+        w.stop_manual()
+        QTest.qWait(20)
+    assert len(w.session_used) == 6
+    assert len(s.list_draws()) == 3
+    w.start_draw()
+    QTest.qWait(20)
+    assert len(s.list_draws()) == 3  # 候选人不足，不产生新记录
+
+
+def test_display_options_filtered_by_mode(setup):
+    s, _ = setup
+    w = MainWindow(s)
+    w.show()
+    _select(w.mode_combo, "single")
+    keys = [w.display_combo.itemData(i) for i in range(w.display_combo.count())]
+    assert set(keys) == {"auto", "manual", "wheel", "cards"}
+    _select(w.mode_combo, "multi")
+    w.count_spin.setValue(2)
+    keys = [w.display_combo.itemData(i) for i in range(w.display_combo.count())]
+    assert "wheel" not in keys
+    _select(w.mode_combo, "random_groups")
+    keys = [w.display_combo.itemData(i) for i in range(w.display_combo.count())]
+    assert keys == ["auto", "manual"]
+
+
+def test_wheel_widget_finishes(qapp):
+    settings = AppSettings()
+    wheel = WheelWidget(settings)
+    finished = []
+    wheel.finished.connect(lambda: finished.append(True))
+    wheel.start_spin(["甲", "乙", "丙", "丁"], 2, 120)
+    QTest.qWait(350)
+    assert finished == [True]
