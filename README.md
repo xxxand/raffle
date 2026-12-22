@@ -87,19 +87,19 @@ python -m pytest -q tests
 Windows（生成 `dist\抽签助手.exe`，目标电脑无需安装 Python）：
 
 ```bat
-build_windows.bat
+scripts\build_windows.bat
 ```
 
 macOS（生成 `dist/抽签助手.app`）：
 
 ```bash
-bash build_macos.sh
+bash scripts/build_macos.sh
 ```
 
 Linux（生成 `dist/抽签助手`）：
 
 ```bash
-bash build_linux.sh
+bash scripts/build_linux.sh
 ```
 
 打包使用 PyInstaller，`assets/` 会一并打入。可选字体放在 `assets/fonts/` 即可在启动时自动加载；字体文件较大，请按需放入并遵守字体授权。Windows 的 `.exe` 与 macOS 的 `.app` 需分别在对应系统上构建。
@@ -132,19 +132,38 @@ bash build_linux.sh
 ## 目录结构
 
 ```
-raffle/
-  main.py           程序入口与字体加载
-  models.py         数据模型与设置
-  storage.py        SQLite 存储、锁定、统计与回收站
-  importers.py      文本/Word/表格导入、正则与分组
-  draw.py           安全随机抽签与随机分组
-  exporter.py       各类导出与全套配置打包/导入
-  ui/
-    main_window.py  主窗口与抽签流程
-    widgets.py      舞台、滚动、转盘、翻牌组件
-    import_dialog.py 导入向导
-    roster_dialogs.py 名单管理、成员编辑、解锁、回收站
-    history_dialog.py 抽签记录与统计
-    settings_dialog.py 设置与配置包
-tests/              核心与界面测试
+.
+├── .github/workflows/build.yml   # 手动构建工作流
+├── raffle/                       # 应用包
+│   ├── __init__.py
+│   ├── __main__.py               # python -m raffle 入口
+│   ├── main.py                   # 程序入口与字体加载
+│   ├── models.py                 # 数据模型与设置
+│   ├── storage.py                # SQLite 存储、锁定、统计、回收站
+│   ├── importers.py              # 文本/Word/表格导入、正则、分组
+│   ├── draw.py                   # 安全随机抽签与随机分组
+│   ├── exporter.py               # 导出与配置包
+│   └── ui/
+│       ├── __init__.py
+│       ├── main_window.py        # 主窗口与抽签流程
+│       ├── widgets.py            # 舞台、滚动、转盘、翻牌
+│       ├── import_dialog.py      # 导入向导
+│       ├── roster_dialogs.py     # 名单管理、编辑、解锁、回收站
+│       ├── history_dialog.py     # 抽签记录与统计
+│       └── settings_dialog.py    # 设置、字体导入预览、配置包
+├── tests/                        # 核心与界面测试
+│   ├── test_core.py
+│   └── test_ui.py
+├── scripts/                      # 本地打包脚本
+│   ├── build_windows.bat
+│   ├── build_macos.sh
+│   └── build_linux.sh
+├── assets/                       # 可选字体等打包资源
+│   └── README.md
+├── run.py                        # 启动脚本
+├── requirements.txt
+├── ruff.toml
+├── LICENSE                       # MITNC-1.0
+├── README.md                     # 中文说明
+└── README.en.md                  # English README
 ```

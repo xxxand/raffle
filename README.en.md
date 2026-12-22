@@ -87,19 +87,19 @@ The database is `raffle.db`, settings are `config.json`, and imported resources 
 Windows (creates `dist\抽签助手.exe`, no Python required on the target machine):
 
 ```bat
-build_windows.bat
+scripts\build_windows.bat
 ```
 
 macOS (creates `dist/抽签助手.app`):
 
 ```bash
-bash build_macos.sh
+bash scripts/build_macos.sh
 ```
 
 Linux (creates `dist/抽签助手`):
 
 ```bash
-bash build_linux.sh
+bash scripts/build_linux.sh
 ```
 
 Packaging uses PyInstaller and includes the `assets/` directory. Optional fonts can be placed in `assets/fonts/` and are loaded at startup. Font files are large; add them as needed and follow their licenses. Windows `.exe` and macOS `.app` builds must be produced on their respective operating systems.
@@ -132,21 +132,40 @@ The workflow runs tests first, then packages on `windows-latest` and `macos-late
 ## Project Structure
 
 ```
-raffle/
-  main.py           Entry point and bundled font loading
-  models.py         Data models and settings
-  storage.py        SQLite storage, locking, statistics and recycle bin
-  importers.py      Text/Word/spreadsheet import, regex and grouping
-  draw.py           Secure random draws and random grouping
-  exporter.py       Exports and configuration bundle import/export
-  ui/
-    main_window.py  Main window and draw workflow
-    widgets.py      Stage, roll, wheel and card widgets
-    import_dialog.py   Import wizard
-    roster_dialogs.py  Roster manager, member editor, unlock flow, recycle bin
-    history_dialog.py  Draw history and statistics
-    settings_dialog.py Settings, font import/preview, configuration bundle
-tests/              Core and UI tests
+.
+├── .github/workflows/build.yml   # Manual build workflow
+├── raffle/                       # Application package
+│   ├── __init__.py
+│   ├── __main__.py               # `python -m raffle` entry point
+│   ├── main.py                   # Entry point and bundled font loading
+│   ├── models.py                 # Data models and settings
+│   ├── storage.py                # SQLite storage, locking, stats, recycle bin
+│   ├── importers.py              # Text/Word/spreadsheet import, regex, grouping
+│   ├── draw.py                   # Secure random draws and random grouping
+│   ├── exporter.py               # Exports and configuration bundles
+│   └── ui/
+│       ├── __init__.py
+│       ├── main_window.py        # Main window and draw workflow
+│       ├── widgets.py            # Stage, roll, wheel and card widgets
+│       ├── import_dialog.py      # Import wizard
+│       ├── roster_dialogs.py     # Roster manager, editor, unlock, recycle bin
+│       ├── history_dialog.py     # Draw history and statistics
+│       └── settings_dialog.py    # Settings, font import/preview, bundles
+├── tests/                        # Core and UI tests
+│   ├── test_core.py
+│   └── test_ui.py
+├── scripts/                      # Local packaging scripts
+│   ├── build_windows.bat
+│   ├── build_macos.sh
+│   └── build_linux.sh
+├── assets/                       # Optional fonts and packaged resources
+│   └── README.md
+├── run.py                        # Launch script
+├── requirements.txt
+├── ruff.toml
+├── LICENSE                       # MITNC-1.0
+├── README.md                     # Chinese README
+└── README.en.md                  # English README
 ```
 
 ## License

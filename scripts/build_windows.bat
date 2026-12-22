@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0.."
 py -m pip install -r requirements.txt pyinstaller
 if errorlevel 1 exit /b 1
 set "DATA_OPT=--add-data assets;assets"
