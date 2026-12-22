@@ -90,6 +90,18 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("RaffleHelper")
     default_font = QFont()
+    default_font.setFamilies(
+        [
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "Source Han Sans SC",
+            "Microsoft YaHei UI",
+            "Microsoft YaHei",
+            "PingFang SC",
+            "Segoe UI",
+            "sans-serif",
+        ]
+    )
     default_font.setPointSize(10)
     app.setFont(default_font)
     install_combo_popup_fix(app)

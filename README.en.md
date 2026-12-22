@@ -22,7 +22,7 @@ An offline, fair and traceable desktop raffle tool. The interface is in Chinese,
 - **Multiple rosters**: create, import, edit members, rename, export, lock, and delete (moved to a recycle bin with undo).
 - **Locking and forgotten passwords**: a locked roster still allows drawing and exporting, but editing requires its password. Passwords are stored locally only as PBKDF2 hashes. A forgotten password cannot be bypassed; restore from a backup or delete and rebuild the roster.
 - **History and statistics**: every draw records time, roster, mode, rule, display style, results, and details. Filter by roster and time, export winners / full history / statistics, and view how many times each person has been drawn.
-- **Appearance and audio**: default title “抽签助手”, white names under the title, default background `RGB(4, 5, 95)`, optional local background image, background music and result sound (off by default). Chinese defaults to Noto Serif CJK SC (Source Han Serif), English defaults to Lora. Chinese and English fonts are configured separately; choose any installed system font and/or import `.ttf` / `.otf` / `.ttc` files, with live preview, separate title/name sizes, and independent bold toggles. Missing fonts fall back automatically.
+- **Appearance and audio**: default title “抽签助手”, white names under the title, default background `RGB(4, 5, 95)`, optional local background image, background music and result sound (off by default). Menus and controls default to Noto Sans CJK SC / Noto Sans SC (Source Han Sans), falling back to Microsoft YaHei, PingFang, etc. Stage Chinese defaults to Noto Serif CJK SC (Source Han Serif), English defaults to Lora. Chinese and English fonts are configured separately; choose any installed system font and/or import `.ttf` / `.otf` / `.ttc` files, with live preview, separate title/name sizes, and independent bold toggles. Missing fonts fall back automatically.
 - **Window and fullscreen**: targets up to 1920×1080 and is always clamped to the available screen area. `F11` toggles fullscreen; `Esc` leaves fullscreen. UI scaling is supported; under WSLg the Windows DPI scale is detected automatically (and combo-box popups are released correctly), and a manual scale can be set in Settings.
 - **Configuration backup**: export/import a complete configuration ZIP containing settings, background image, music, sound effects, and optionally rosters, history, and imported font files.
 - **Confirmation and undo**: deleting rosters/records and redrawing require confirmation. Deleted items go to the recycle bin and can be restored.
@@ -108,6 +108,7 @@ Packaging uses PyInstaller and includes the `assets/` directory. Optional fonts 
 
 | Purpose | Font | Link | License |
 |---|---|---|---|
+| UI default | Noto Sans CJK SC / Noto Sans SC | https://fonts.google.com/noto/specimen/Noto+Sans+SC <br> https://github.com/notofonts/noto-cjk | SIL OFL 1.1 |
 | Chinese default | Noto Serif CJK SC / Noto Serif SC | https://fonts.google.com/noto/specimen/Noto+Serif+SC <br> https://github.com/notofonts/noto-cjk | SIL OFL 1.1 |
 | Chinese alternative | Source Han Serif SC | https://github.com/adobe-fonts/source-han-serif/releases | SIL OFL 1.1 |
 | English default | Lora | https://fonts.google.com/specimen/Lora <br> https://github.com/googlefonts/lora | SIL OFL 1.1 |
