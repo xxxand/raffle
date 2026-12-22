@@ -7,7 +7,6 @@ from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -35,6 +34,7 @@ from ..storage import Storage
 from .history_dialog import HistoryDialog, StatsDialog
 from .import_dialog import ImportDialog
 from .roster_dialogs import RosterManagerDialog, TrashDialog
+from .safe_combo import SafeComboBox
 from .settings_dialog import SettingsDialog
 from .widgets import (
     CardsWidget,
@@ -141,7 +141,7 @@ class MainWindow(QMainWindow):
             "#controlPanel { background: #11162e; border-top: 1px solid #303b66; }"
             f"QLabel {{ color: #e6ecff; font-size: {px(14)}px; }}"
             f"QPushButton {{ padding: {px(7)}px {px(14)}px; font-size: {px(14)}px; min-height: {px(26)}px; }}"
-            f"QComboBox, QSpinBox {{ font-size: {px(14)}px; min-height: {px(28)}px; padding: {px(2)}px {px(6)}px; }}"
+            f"QComboBox, SafeComboBox, QSpinBox {{ font-size: {px(14)}px; min-height: {px(28)}px; padding: {px(2)}px {px(6)}px; }}"
         )
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(px(14), px(10), px(14), px(10))
@@ -149,7 +149,7 @@ class MainWindow(QMainWindow):
 
         row1 = QHBoxLayout()
         row1.addWidget(QLabel("名单："))
-        self.roster_combo = QComboBox()
+        self.roster_combo = SafeComboBox()
         self.roster_combo.setMinimumWidth(220)
         self.roster_combo.currentIndexChanged.connect(self._on_roster_changed)
         row1.addWidget(self.roster_combo, 1)
@@ -163,14 +163,14 @@ class MainWindow(QMainWindow):
 
         row2 = QHBoxLayout()
         row2.addWidget(QLabel("抽签模式："))
-        self.mode_combo = QComboBox()
+        self.mode_combo = SafeComboBox()
         for key, label in MODE_LABELS.items():
             self.mode_combo.addItem(label, key)
         self.mode_combo.currentIndexChanged.connect(self._on_option_changed)
         row2.addWidget(self.mode_combo)
 
         row2.addWidget(QLabel("规则："))
-        self.rule_combo = QComboBox()
+        self.rule_combo = SafeComboBox()
         for key, label in RULE_LABELS.items():
             self.rule_combo.addItem(label, key)
         self.rule_combo.setCurrentIndex(1)
@@ -187,7 +187,7 @@ class MainWindow(QMainWindow):
 
         self.group_label = QLabel("分组：")
         row2.addWidget(self.group_label)
-        self.group_combo = QComboBox()
+        self.group_combo = SafeComboBox()
         self.group_combo.setMinimumWidth(100)
         self.group_combo.currentIndexChanged.connect(self._on_option_changed)
         row2.addWidget(self.group_combo)
@@ -201,7 +201,7 @@ class MainWindow(QMainWindow):
         row2.addWidget(self.group_size_spin)
 
         row2.addWidget(QLabel("展示："))
-        self.display_combo = QComboBox()
+        self.display_combo = SafeComboBox()
         self.display_combo.currentIndexChanged.connect(self._on_option_changed)
         row2.addWidget(self.display_combo)
         row2.addStretch(1)

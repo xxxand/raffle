@@ -5,7 +5,6 @@ from pathlib import Path
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -32,6 +31,7 @@ from ..importers import (
 )
 from ..scale import px
 from ..storage import Storage
+from .safe_combo import SafeComboBox
 
 
 DELIMITERS = [
@@ -96,7 +96,7 @@ class ImportDialog(QDialog):
         tbtn.clicked.connect(self._choose_table_file)
         file_row.addWidget(tbtn)
         fl.addRow("表格文件：", file_row)
-        self.sheet_combo = QComboBox()
+        self.sheet_combo = SafeComboBox()
         self.sheet_combo.setEditable(True)
         self.sheet_combo.setEditText("")
         fl.addRow("工作表（留空用当前表）：", self.sheet_combo)
@@ -110,7 +110,7 @@ class ImportDialog(QDialog):
         # --- 解析选项 ---
         opt_box = QGroupBox("解析选项")
         form = QFormLayout(opt_box)
-        self.delimiter_combo = QComboBox()
+        self.delimiter_combo = SafeComboBox()
         for label, key in DELIMITERS:
             self.delimiter_combo.addItem(label, key)
         self.delimiter_combo.currentIndexChanged.connect(self._delimiter_changed)
@@ -122,7 +122,7 @@ class ImportDialog(QDialog):
         form.addRow("自定义分隔正则：", self.custom_delim)
 
         regex_row = QHBoxLayout()
-        self.regex_preset = QComboBox()
+        self.regex_preset = SafeComboBox()
         for preset in REGEX_PRESETS:
             self.regex_preset.addItem(preset["label"], preset["pattern"])
         self.regex_preset.currentIndexChanged.connect(self._preset_changed)
@@ -134,7 +134,7 @@ class ImportDialog(QDialog):
         form.addRow("每项提取正则：", regex_row)
 
         group_row = QHBoxLayout()
-        self.group_mode = QComboBox()
+        self.group_mode = SafeComboBox()
         for label, key in GROUP_MODES:
             self.group_mode.addItem(label, key)
         self.group_mode.currentIndexChanged.connect(self._group_mode_changed)
@@ -156,7 +156,7 @@ class ImportDialog(QDialog):
         # --- 目标名单 ---
         target_box = QGroupBox("保存到")
         tf = QFormLayout(target_box)
-        self.target_mode = QComboBox()
+        self.target_mode = SafeComboBox()
         self.target_mode.addItem("导入为新名单", "new")
         self.target_mode.addItem("替换现有名单", "replace")
         self.target_mode.currentIndexChanged.connect(self._target_changed)
@@ -164,7 +164,7 @@ class ImportDialog(QDialog):
         self.new_name = QLineEdit()
         self.new_name.setPlaceholderText("新名单名称")
         tf.addRow("新名单名称：", self.new_name)
-        self.existing_combo = QComboBox()
+        self.existing_combo = SafeComboBox()
         self.existing_combo.setEnabled(False)
         tf.addRow("现有名单：", self.existing_combo)
         layout.addWidget(target_box)

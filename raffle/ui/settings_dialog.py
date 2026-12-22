@@ -8,7 +8,6 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -29,6 +28,7 @@ from ..exporter import export_bundle, import_bundle
 from ..models import AppSettings
 from ..scale import px
 from ..storage import Storage
+from .safe_combo import SafeComboBox
 from .widgets import available_font_families, load_font_file, make_font
 
 
@@ -227,11 +227,11 @@ class SettingsDialog(QDialog):
         self._load(self.storage.load_settings())
         self._connect_preview()
 
-    def _font_row(self, form: QFormLayout, label: str, role: str) -> QComboBox:
+    def _font_row(self, form: QFormLayout, label: str, role: str) -> SafeComboBox:
         row = QHBoxLayout()
-        combo = QComboBox()
+        combo = SafeComboBox()
         combo.setEditable(True)
-        combo.setInsertPolicy(QComboBox.NoInsert)
+        combo.setInsertPolicy(SafeComboBox.NoInsert)
         combo.setMinimumWidth(240)
         self._add_families(combo, available_font_families())
         btn = QPushButton("导入字体文件…")
@@ -243,7 +243,7 @@ class SettingsDialog(QDialog):
         return combo
 
     @staticmethod
-    def _add_families(combo: QComboBox, families: list[str]) -> None:
+    def _add_families(combo: SafeComboBox, families: list[str]) -> None:
         existing = {combo.itemText(i) for i in range(combo.count())}
         for family in families:
             if family not in existing:

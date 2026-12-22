@@ -6,6 +6,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -183,6 +184,47 @@ def test_settings_dialog_preview_and_font_choices(setup):
     # 渲染预览不报错
     dlg.preview.grab()
     dlg.close()
+
+
+def test_in_window_combo_dropdown(setup):
+    s, _ = setup
+    w = MainWindow(s)
+    w.show()
+    QTest.qWait(30)
+    combo = w.mode_combo
+    combo.showPopup()
+    QTest.qWait(30)
+    overlay = combo._overlay
+    assert overlay is not None and overlay.isVisible()
+    geo = overlay.geometry()
+    assert w.rect().contains(geo.topLeft())
+    assert geo.right() <= w.width() and geo.bottom() <= w.height()
+    item = overlay.list.item(1)
+    rect = overlay.list.visualItemRect(item)
+    QTest.mouseClick(overlay.list.viewport(), Qt.LeftButton, pos=rect.center())
+    QTest.qWait(30)
+    assert combo.currentData() == "multi"
+    assert not overlay.isVisible()
+
+
+def test_editable_safe_combo_updates_text(qapp):
+    from raffle.ui.safe_combo import SafeComboBox
+
+    combo = SafeComboBox()
+    combo.setEditable(True)
+    combo.addItems(["字体甲", "字体乙", "字体丙"])
+    combo.resize(200, 32)
+    combo.show()
+    QTest.qWait(30)
+    combo.showPopup()
+    QTest.qWait(30)
+    overlay = combo._overlay
+    rect = overlay.list.visualItemRect(overlay.list.item(2))
+    QTest.mouseClick(overlay.list.viewport(), Qt.LeftButton, pos=rect.center())
+    QTest.qWait(30)
+    assert combo.currentText() == "字体丙"
+    assert not overlay.isVisible()
+    combo.close()
 
 
 def test_wheel_widget_finishes(qapp):

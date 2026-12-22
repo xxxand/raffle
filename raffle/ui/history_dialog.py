@@ -4,7 +4,6 @@ from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
-    QComboBox,
     QDateTimeEdit,
     QDialog,
     QFileDialog,
@@ -21,11 +20,12 @@ from ..draw import DISPLAY_LABELS, MODE_LABELS, RULE_LABELS
 from ..exporter import export_history, export_stats, export_winners
 from ..scale import px
 from ..storage import Storage
+from .safe_combo import SafeComboBox
 
 
 def _make_filter_row(storage: Storage, parent):
     row = QHBoxLayout()
-    combo = QComboBox()
+    combo = SafeComboBox()
     combo.addItem("全部名单", None)
     for r in storage.list_rosters():
         combo.addItem(r.name, r.id)
