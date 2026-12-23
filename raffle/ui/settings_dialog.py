@@ -39,6 +39,7 @@ def bundle_rosters(storage: Storage) -> list[dict]:
     for r in storage.list_rosters():
         result.append(
             {
+                "id": r.id,
                 "name": r.name,
                 "members": [
                     {"name": m.name, "raw": m.raw, "group": m.group_name}
@@ -55,6 +56,7 @@ def bundle_history(storage: Storage) -> list[dict]:
         result.append(
             {
                 "id": d.id,
+                "roster_id": d.list_id,
                 "时间": d.created_at,
                 "名单": d.list_name,
                 "模式": d.mode,
@@ -460,19 +462,7 @@ class SettingsDialog(QDialog):
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.Yes,
         ) == QMessageBox.Yes:
-            for item in restored["rosters"]:
-                name = item.get("name") or "导入名单"
-                rid = self.storage.create_roster(f"{name}（配置包导入）")
-                members = item.get("members") or []
-                self.storage.replace_members(
-                    rid,
-                    [
-                        (m.get("name", ""), m.get("raw", m.get("name", "")), m.get("group"))
-                        for m in members
-                        if m.get("name")
-                    ],
-                )
-                added_rosters += 1
+            added_rosters = len(restored["rosters"])
         added_history = 0
         if restored.get("history") and QMessageBox.question(
             self,
@@ -481,9 +471,16 @@ class SettingsDialog(QDialog):
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.Yes,
         ) == QMessageBox.Yes:
-            for rec in restored["history"]:
-                self.storage.import_draw_record(rec)
-                added_history += 1
+            added_history = len(restored["history"])
+        try:
+            if added_rosters or added_history:
+                self.storage.restore_bundle_data(
+                    restored["rosters"] if added_rosters else [],
+                    restored["history"] if added_history else [],
+                )
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "恢复数据失败", f"名单和记录未导入：\n{exc}")
+            return
         QMessageBox.information(
             self,
             "导入完成",

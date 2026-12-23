@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import zipfile
 from pathlib import Path
 
@@ -217,6 +218,26 @@ def test_password_hash_roundtrip():
     assert not verify_password("", hashed)
 
 
+def test_failed_writes_roll_back_without_affecting_the_next_save(tmp_path):
+    s = _make_storage(tmp_path)
+    rid = s.create_roster("原名单", [("甲", "原始甲", "甲组")])
+    original = s.get_roster(rid)
+    invalid = [("乙", "原始乙", "乙组"), (None, "", None)]
+
+    with pytest.raises(sqlite3.IntegrityError):
+        s.replace_members(rid, invalid)
+    with pytest.raises(sqlite3.IntegrityError):
+        s.create_roster("失败名单", invalid)
+    with pytest.raises(sqlite3.IntegrityError):
+        s.add_draw(original, "multi", "repeat", "auto", [{"name": "乙"}, {"name": None}])
+    s.create_roster("后续保存")
+
+    assert s.get_roster(rid) == original
+    assert [roster.name for roster in s.list_rosters()] == ["原名单", "后续保存"]
+    assert s.list_draws() == []
+    s.close()
+
+
 def test_storage_draw_history_stats_and_restore(tmp_path: Path):
     s = _make_storage(tmp_path)
     rid = s.create_roster("名单")
@@ -254,6 +275,40 @@ def test_storage_draw_history_stats_and_restore(tmp_path: Path):
     # 筛选
     assert len(s.list_draws(roster_id=rid)) == 2
     assert len(s.list_draws(start="2026-01-01", end="2026-01-02")) == 1
+    assert len(
+        s.list_draws(
+            start="2026-01-01T01:00:00+00:00",
+            end="2026-01-01T02:30:00+00:00",
+        )
+    ) == 1
+
+
+def test_bundle_restores_roster_history_links_and_rolls_back(tmp_path):
+    s = _make_storage(tmp_path)
+    roster = {"id": 12, "name": "恢复名单", "members": [{"name": "甲", "group": "一组"}]}
+    record = {
+        "id": 31,
+        "roster_id": 12,
+        "时间": "2026-01-01T10:00:00+08:00",
+        "名单": "恢复名单",
+        "模式": "single",
+        "规则": "norepeat",
+        "展示方式": "auto",
+        "结果": [{"name": "甲", "group": "一组"}],
+    }
+    s.restore_bundle_data([roster], [record])
+    restored_roster = s.list_rosters()[0]
+    restored_draw = s.list_draws()[0]
+    assert restored_draw.list_id == restored_roster.id
+    assert s.list_draws(roster_id=restored_roster.id) == [restored_draw]
+
+    with pytest.raises(AttributeError):
+        s.restore_bundle_data(
+            [{"name": "失败", "members": []}],
+            [{**record, "结果": [None]}],
+        )
+    assert [item.name for item in s.list_rosters()] == ["恢复名单（配置包导入）"]
+    assert len(s.list_draws()) == 1
 
 
 def test_settings_roundtrip(tmp_path: Path):

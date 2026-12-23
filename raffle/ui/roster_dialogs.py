@@ -137,6 +137,8 @@ class MemberEditorDialog(QDialog):
 
 
 class TrashDialog(QDialog):
+    rosters_restored = Signal()
+
     def __init__(self, storage: Storage, parent=None):
         super().__init__(parent)
         self.storage = storage
@@ -188,14 +190,18 @@ class TrashDialog(QDialog):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
         if not rows:
             return
+        rosters_restored = False
         for row in rows:
             key = self.table.item(row, 3).text()
             kind, sid = key.split(":", 1)
             if kind == "roster":
                 self.storage.restore_roster(int(sid))
+                rosters_restored = True
             else:
                 self.storage.restore_draw(int(sid))
         self.refresh()
+        if rosters_restored:
+            self.rosters_restored.emit()
 
     def _clear(self) -> None:
         if self.table.rowCount() == 0:

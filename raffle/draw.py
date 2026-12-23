@@ -50,7 +50,7 @@ def draw_members(
     """使用系统安全随机源均匀抽取，不带任何权重。
 
     allow_repeat=False 时从候选中排除 excluded_names；
-    allow_repeat=True 时仍只在本次抽取内部不重复，因此单轮不会出现同名重复。
+    每次抽取都不会重复选中同一条名单记录；同名记录可分别抽中。
     """
     count = int(count)
     if count < 1:

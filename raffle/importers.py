@@ -30,7 +30,7 @@ def decode_bytes(data: bytes) -> str:
     for enc in ("utf-8-sig", "utf-16", "gb18030"):
         try:
             return data.decode(enc)
-        except (UnicodeDecodeError, UnicodeError):
+        except UnicodeError:
             continue
     return data.decode("utf-8", errors="replace")
 
@@ -214,28 +214,27 @@ def read_table_values(
     suffix = path.suffix.lower()
     if suffix in (".xlsx", ".xlsm"):
         from openpyxl import load_workbook
-        from openpyxl.utils import get_column_letter
-
         wb = load_workbook(str(path), read_only=True, data_only=True)
         try:
-            ws = wb[sheet] if sheet and sheet in wb.sheetnames else wb.active
+            if sheet and sheet not in wb.sheetnames:
+                raise ValueError(f"找不到工作表：{sheet}")
+            ws = wb[sheet] if sheet else wb.active
             if cell_range and cell_range.strip():
                 c1, r1, c2, r2 = parse_range(cell_range)
-                ref = f"{get_column_letter(c1)}{r1}:{get_column_letter(c2)}{r2}"
-                rows = ws[ref]
-                if not isinstance(rows, tuple):
-                    rows = ((rows,),)
-                elif rows and not isinstance(rows[0], tuple):
-                    rows = (rows,)
+                c2 = min(c2, 16_384)
+                r2 = min(r2, 1_048_576)
+                if ws.max_column is not None:
+                    c2 = min(c2, ws.max_column)
+                if ws.max_row is not None:
+                    r2 = min(r2, ws.max_row)
+                if c1 > c2 or r1 > r2:
+                    return []
+                rows = ws.iter_rows(
+                    min_col=c1, min_row=r1, max_col=c2, max_row=r2, values_only=True
+                )
             else:
                 rows = ws.iter_rows(values_only=True)
-            values: list[str] = []
-            for row in rows:
-                for cell in row:
-                    val = getattr(cell, "value", cell)
-                    if val is not None and str(val).strip():
-                        values.append(str(val).strip())
-            return values
+            return [text for row in rows for value in row if value is not None and (text := str(value).strip())]
         finally:
             wb.close()
     if suffix in (".csv", ".tsv"):

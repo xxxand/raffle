@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -77,8 +77,8 @@ class ImportDialog(QDialog):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, px(4), 0)
         layout.setSpacing(px(8))
-        tabs = QTabWidget()
-        layout.addWidget(tabs, 3)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 3)
 
         # --- 文本页 ---
         text_page = QWidget()
@@ -86,6 +86,7 @@ class ImportDialog(QDialog):
         row = QHBoxLayout()
         row.addWidget(QLabel("文本 / 文档文件："))
         self.text_path = QLineEdit()
+        self.text_path.setReadOnly(True)
         self.text_path.setPlaceholderText("可直接粘贴到下方，或选择 .txt / .csv / .docx 文件")
         row.addWidget(self.text_path, 1)
         btn = QPushButton("选择文件…")
@@ -96,7 +97,7 @@ class ImportDialog(QDialog):
         self.text_edit.setPlaceholderText("在这里粘贴名单，例如：\n张三\n李四\n王五")
         self.text_edit.textChanged.connect(self.refresh_preview)
         tl.addWidget(self.text_edit, 1)
-        tabs.addTab(text_page, "文本和文档")
+        self.tabs.addTab(text_page, "文本和文档")
 
         # --- 表格页 ---
         table_page = QWidget()
@@ -111,14 +112,13 @@ class ImportDialog(QDialog):
         fl.addRow("表格文件：", file_row)
         self.sheet_combo = SafeComboBox()
         self.sheet_combo.setEditable(True)
-        self.sheet_combo.setEditText("")
         fl.addRow("工作表（留空用当前表）：", self.sheet_combo)
         self.range_edit = QLineEdit()
         self.range_edit.setPlaceholderText("例如 A1:B40；留空则读取整张表，每个非空单元格为一个项目")
         self.range_edit.textChanged.connect(self.refresh_preview)
         fl.addRow("单元格范围：", self.range_edit)
         fl.addRow(QLabel("表格文件的每个非空单元格视为一个项目，提取规则同样适用。"))
-        tabs.addTab(table_page, "表格文件")
+        self.tabs.addTab(table_page, "表格文件")
 
         # --- 解析选项 ---
         opt_box = QGroupBox("解析选项")
@@ -183,6 +183,7 @@ class ImportDialog(QDialog):
         layout.addWidget(target_box)
 
         self.preview_label = QLabel("预览：0 项")
+        self.preview_label.setTextFormat(Qt.PlainText)
         self.preview_label.setProperty("role", "muted")
         layout.addWidget(self.preview_label)
         self.preview = QPlainTextEdit()
@@ -197,8 +198,11 @@ class ImportDialog(QDialog):
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
 
+        self.tabs.currentChanged.connect(self._source_changed)
+        self.table_path.editingFinished.connect(self._load_sheets)
+        self.sheet_combo.currentTextChanged.connect(self.refresh_preview)
         self._reload_rosters()
-        self.refresh_preview()
+        self._source_changed()
 
     def _reload_rosters(self) -> None:
         self.existing_combo.clear()
@@ -215,7 +219,6 @@ class ImportDialog(QDialog):
         )
         if not path:
             return
-        self.text_path.setText(path)
         try:
             if path.lower().endswith(".docx"):
                 text = read_docx_text(path)
@@ -224,6 +227,7 @@ class ImportDialog(QDialog):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "读取失败", f"无法读取文件：\n{exc}")
             return
+        self.text_path.setText(path)
         self.text_edit.setPlainText(text)
         if not self.new_name.text().strip():
             self.new_name.setText(Path(path).stem)
@@ -238,19 +242,40 @@ class ImportDialog(QDialog):
         if not path:
             return
         self.table_path.setText(path)
-        if path.lower().endswith((".xlsx", ".xlsm")):
-            try:
-                from openpyxl import load_workbook
-
-                wb = load_workbook(path, read_only=True)
-                self.sheet_combo.clear()
-                self.sheet_combo.addItems(wb.sheetnames)
-                wb.close()
-            except Exception as exc:  # noqa: BLE001
-                QMessageBox.warning(self, "读取失败", f"无法读取工作表：\n{exc}")
+        self._load_sheets()
         if not self.new_name.text().strip():
             self.new_name.setText(Path(path).stem)
+
+    def _load_sheets(self) -> None:
+        path = self.table_path.text().strip()
+        with QSignalBlocker(self.sheet_combo):
+            self.sheet_combo.clear()
+            if path.lower().endswith((".xlsx", ".xlsm")):
+                try:
+                    from openpyxl import load_workbook
+
+                    workbook = load_workbook(path, read_only=True)
+                    try:
+                        self.sheet_combo.addItem("")
+                        self.sheet_combo.addItems(workbook.sheetnames)
+                    finally:
+                        workbook.close()
+                except Exception as exc:  # noqa: BLE001
+                    self._show_parse_error(exc)
+                    return
         self.refresh_preview()
+
+    def _source_changed(self) -> None:
+        table = self._is_table_tab()
+        self.delimiter_combo.setEnabled(not table)
+        self.custom_delim.setEnabled(not table and self.delimiter_combo.currentData() == "custom")
+        for index, (_, mode) in enumerate(GROUP_MODES):
+            if mode in ("heading", "two_columns"):
+                self.group_mode.model().item(index).setEnabled(not table)
+        if table and self.group_mode.currentData() in ("heading", "two_columns"):
+            with QSignalBlocker(self.group_mode):
+                self.group_mode.setCurrentIndex(self.group_mode.findData("none"))
+        self._group_mode_changed()
 
     def _delimiter_changed(self) -> None:
         self.custom_delim.setEnabled(self.delimiter_combo.currentData() == "custom")
@@ -273,7 +298,7 @@ class ImportDialog(QDialog):
         self.existing_combo.setEnabled(not is_new)
 
     def _is_table_tab(self) -> bool:
-        return self.findChild(QTabWidget).currentIndex() == 1
+        return self.tabs.currentIndex() == 1
 
     def _parse(self):
         regex = self.regex_edit.text()
@@ -283,7 +308,7 @@ class ImportDialog(QDialog):
             path = self.table_path.text().strip()
             if not path:
                 return [], 0
-            sheet = self.sheet_combo.currentText().strip() or None
+            sheet = self.sheet_combo.currentText() or None
             return parse_import(
                 file_kind="table",
                 file_path=path,
@@ -291,7 +316,7 @@ class ImportDialog(QDialog):
                 keep_unmatched=self.keep_unmatched.isChecked(),
                 sheet=sheet,
                 cell_range=self.range_edit.text().strip() or None,
-                group_mode=group_mode if group_mode != "two_columns" and group_mode != "heading" else "chunk",
+                group_mode=group_mode,
                 group_size=group_size,
             )
         delimiter = self.delimiter_combo.currentData()
@@ -311,9 +336,7 @@ class ImportDialog(QDialog):
         try:
             items, unmatched = self._parse()
         except Exception as exc:  # noqa: BLE001
-            self.preview_label.setText(f"解析出错：{exc}")
-            self.preview.setPlainText("")
-            self._items = []
+            self._show_parse_error(exc)
             return
         self._items = items
         self._unmatched = unmatched
@@ -322,6 +345,11 @@ class ImportDialog(QDialog):
             f"（分组数：{len({i.group for i in items if i.group})}）"
         )
         self.preview.setPlainText(format_import_preview(items))
+
+    def _show_parse_error(self, exc: Exception) -> None:
+        self.preview_label.setText(f"解析出错：{exc}")
+        self.preview.clear()
+        self._items = []
 
     def _do_import(self) -> None:
         self.refresh_preview()
@@ -334,7 +362,6 @@ class ImportDialog(QDialog):
             if not name:
                 QMessageBox.warning(self, "缺少名称", "请填写新名单名称。")
                 return
-            roster_id = self.storage.create_roster(name)
         else:
             roster_id = self.existing_combo.currentData()
             if roster_id is None:
@@ -345,9 +372,11 @@ class ImportDialog(QDialog):
                 QMessageBox.warning(self, "名单已上锁", "该名单已上锁，请先在名单管理中解锁，或改为导入为新名单。")
                 return
         try:
-            self.storage.replace_members(
-                roster_id, [(it.name, it.raw, it.group) for it in items]
-            )
+            members = [(it.name, it.raw, it.group) for it in items]
+            if self.target_mode.currentData() == "new":
+                roster_id = self.storage.create_roster(name, members)
+            else:
+                self.storage.replace_members(roster_id, members)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "导入失败", str(exc))
             return

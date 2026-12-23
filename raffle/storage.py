@@ -43,11 +43,14 @@ def verify_password(password: str, stored: str | None) -> bool:
         return True
     try:
         algo, salt_hex, digest_hex = stored.split("$", 2)
-    except ValueError:
+        if algo != "pbkdf2_sha256":
+            return False
+        salt = bytes.fromhex(salt_hex)
+        if len(salt) != 16:
+            return False
+        candidate = hash_password(password, salt).split("$", 2)[2]
+    except (ValueError, TypeError):
         return False
-    if algo != "pbkdf2_sha256":
-        return False
-    candidate = hash_password(password, bytes.fromhex(salt_hex)).split("$", 2)[2]
     return hmac.compare_digest(candidate, digest_hex)
 
 
@@ -95,6 +98,7 @@ CREATE TABLE IF NOT EXISTS draw_results (
 );
 CREATE INDEX IF NOT EXISTS idx_results_draw ON draw_results(draw_id);
 CREATE INDEX IF NOT EXISTS idx_members_roster ON members(roster_id);
+CREATE INDEX IF NOT EXISTS idx_draws_roster ON draws(roster_id);
 """
 
 
@@ -186,14 +190,23 @@ class Storage:
         if row and row["locked"]:
             raise LockedRosterError("名单已上锁，请先解锁")
 
-    def create_roster(self, name: str) -> int:
+    def create_roster(
+        self, name: str, items: Iterable[tuple[str, str, str | None]] = ()
+    ) -> int:
+        with self.conn:
+            return self._insert_roster(name, items)
+
+    def _insert_roster(
+        self, name: str, items: Iterable[tuple[str, str, str | None]]
+    ) -> int:
         ts = now_iso()
         cur = self.conn.execute(
             "INSERT INTO rosters(name, created_at, updated_at) VALUES(?, ?, ?)",
             (name.strip() or "未命名名单", ts, ts),
         )
-        self.conn.commit()
-        return int(cur.lastrowid)
+        roster_id = int(cur.lastrowid)
+        self._insert_members(roster_id, items)
+        return roster_id
 
     def rename_roster(self, roster_id: int, name: str) -> None:
         self._ensure_unlocked(roster_id)
@@ -207,65 +220,68 @@ class Storage:
         self, roster_id: int, items: Iterable[tuple[str, str, str | None]]
     ) -> None:
         """items: (name, raw, group_name). 整体替换名单成员和分组。"""
-        self._ensure_unlocked(roster_id)
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            self._ensure_unlocked(roster_id)
+            self.conn.execute("DELETE FROM members WHERE roster_id=?", (roster_id,))
+            self.conn.execute("DELETE FROM groups WHERE roster_id=?", (roster_id,))
+            self._insert_members(roster_id, items)
+            self.conn.execute(
+                "UPDATE rosters SET updated_at=? WHERE id=?", (now_iso(), roster_id)
+            )
+
+    def _insert_members(
+        self, roster_id: int, items: Iterable[tuple[str, str, str | None]]
+    ) -> None:
         group_map: dict[str, int] = {}
-        for row in self.conn.execute(
-            "SELECT id, name FROM groups WHERE roster_id=?", (roster_id,)
-        ):
-            group_map[row["name"]] = row["id"]
-        self.conn.execute("DELETE FROM members WHERE roster_id=?", (roster_id,))
-        self.conn.execute("DELETE FROM groups WHERE roster_id=?", (roster_id,))
-        new_group_map: dict[str, int] = {}
+        rows = []
         for pos, (name, raw, group_name) in enumerate(items):
             gid = None
             if group_name:
-                if group_name not in new_group_map:
+                if group_name not in group_map:
                     cur = self.conn.execute(
                         "INSERT INTO groups(roster_id, name, position) VALUES(?, ?, ?)",
-                        (roster_id, group_name, len(new_group_map)),
+                        (roster_id, group_name, len(group_map)),
                     )
-                    new_group_map[group_name] = int(cur.lastrowid)
-                gid = new_group_map[group_name]
-            self.conn.execute(
-                "INSERT INTO members(roster_id, group_id, name, raw, position) VALUES(?, ?, ?, ?, ?)",
-                (roster_id, gid, name, raw, pos),
-            )
-        self.conn.execute(
-            "UPDATE rosters SET updated_at=? WHERE id=?", (now_iso(), roster_id)
+                    group_map[group_name] = int(cur.lastrowid)
+                gid = group_map[group_name]
+            rows.append((roster_id, gid, name, raw, pos))
+        self.conn.executemany(
+            "INSERT INTO members(roster_id, group_id, name, raw, position) VALUES(?, ?, ?, ?, ?)",
+            rows,
         )
-        self.conn.commit()
 
     def add_member(self, roster_id: int, name: str, group_name: str | None = None) -> None:
-        self._ensure_unlocked(roster_id)
         name = name.strip()
         if not name:
             return
-        gid = None
-        if group_name:
-            row = self.conn.execute(
-                "SELECT id FROM groups WHERE roster_id=? AND name=?", (roster_id, group_name)
-            ).fetchone()
-            if row:
-                gid = row["id"]
-            else:
-                cur = self.conn.execute(
-                    "INSERT INTO groups(roster_id, name, position) VALUES(?, ?, "
-                    "(SELECT COALESCE(MAX(position), -1) + 1 FROM groups WHERE roster_id=?))",
-                    (roster_id, group_name, roster_id),
-                )
-                gid = cur.lastrowid
-        pos = self.conn.execute(
-            "SELECT COALESCE(MAX(position), -1) + 1 FROM members WHERE roster_id=?",
-            (roster_id,),
-        ).fetchone()[0]
-        self.conn.execute(
-            "INSERT INTO members(roster_id, group_id, name, raw, position) VALUES(?, ?, ?, ?, ?)",
-            (roster_id, gid, name, name, pos),
-        )
-        self.conn.execute(
-            "UPDATE rosters SET updated_at=? WHERE id=?", (now_iso(), roster_id)
-        )
-        self.conn.commit()
+        with self.conn:
+            self._ensure_unlocked(roster_id)
+            gid = None
+            if group_name:
+                row = self.conn.execute(
+                    "SELECT id FROM groups WHERE roster_id=? AND name=?", (roster_id, group_name)
+                ).fetchone()
+                if row:
+                    gid = row["id"]
+                else:
+                    cur = self.conn.execute(
+                        "INSERT INTO groups(roster_id, name, position) VALUES(?, ?, "
+                        "(SELECT COALESCE(MAX(position), -1) + 1 FROM groups WHERE roster_id=?))",
+                        (roster_id, group_name, roster_id),
+                    )
+                    gid = cur.lastrowid
+            pos = self.conn.execute(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM members WHERE roster_id=?",
+                (roster_id,),
+            ).fetchone()[0]
+            self.conn.execute(
+                "INSERT INTO members(roster_id, group_id, name, raw, position) VALUES(?, ?, ?, ?, ?)",
+                (roster_id, gid, name, name, pos),
+            )
+            self.conn.execute(
+                "UPDATE rosters SET updated_at=? WHERE id=?", (now_iso(), roster_id)
+            )
 
     def remove_member(self, roster_id: int, member_id: int) -> None:
         self._ensure_unlocked(roster_id)
@@ -303,9 +319,9 @@ class Storage:
         self.conn.commit()
 
     def purge_trash(self) -> None:
-        self.conn.execute("DELETE FROM rosters WHERE deleted_at IS NOT NULL")
-        self.conn.execute("DELETE FROM draws WHERE deleted_at IS NOT NULL")
-        self.conn.commit()
+        with self.conn:
+            self.conn.execute("DELETE FROM rosters WHERE deleted_at IS NOT NULL")
+            self.conn.execute("DELETE FROM draws WHERE deleted_at IS NOT NULL")
 
     # ---------- lock ----------
     def lock_roster(self, roster_id: int, password: str) -> None:
@@ -347,36 +363,34 @@ class Storage:
         results: list[dict[str, Any]],
         detail: dict[str, Any] | None = None,
     ) -> int:
+        with self.conn:
+            return self._insert_draw(
+                now_iso(), roster.id if roster else None, roster.name if roster else "",
+                mode, rule, display, results, detail,
+            )
+
+    def _insert_draw(
+        self, created_at: str, roster_id: int | None, roster_name: str, mode: str,
+        rule: str, display: str, results: list[dict[str, Any]], detail: dict[str, Any] | None,
+    ) -> int:
         cur = self.conn.execute(
             "INSERT INTO draws(created_at, roster_id, roster_name, mode, rule, display, detail_json) "
             "VALUES(?, ?, ?, ?, ?, ?, ?)",
-            (
-                now_iso(),
-                roster.id if roster else None,
-                roster.name if roster else "",
-                mode,
-                rule,
-                display,
-                json.dumps(detail or {}, ensure_ascii=False),
-            ),
+            (created_at, roster_id, roster_name, mode, rule, display,
+             json.dumps(detail or {}, ensure_ascii=False)),
         )
         draw_id = int(cur.lastrowid)
-        for idx, item in enumerate(results):
-            self.conn.execute(
-                "INSERT INTO draw_results(draw_id, name, group_name, draw_index) VALUES(?, ?, ?, ?)",
-                (draw_id, item.get("name", ""), item.get("group"), idx),
-            )
-        self.conn.commit()
+        self.conn.executemany(
+            "INSERT INTO draw_results(draw_id, name, group_name, draw_index) VALUES(?, ?, ?, ?)",
+            (
+                (draw_id, item.get("name", ""), item.get("group"), idx)
+                for idx, item in enumerate(results)
+            ),
+        )
         return draw_id
 
-    def _draw_from_row(self, row: sqlite3.Row) -> DrawRecord:
-        results = [
-            {"name": r["name"], "group": r["group_name"]}
-            for r in self.conn.execute(
-                "SELECT name, group_name FROM draw_results WHERE draw_id=? ORDER BY draw_index, id",
-                (row["id"],),
-            )
-        ]
+    @staticmethod
+    def _draw_from_row(row: sqlite3.Row) -> DrawRecord:
         return DrawRecord(
             id=row["id"],
             created_at=row["created_at"],
@@ -385,33 +399,61 @@ class Storage:
             mode=row["mode"],
             rule=row["rule"],
             display=row["display"],
-            results=results,
             detail_json=row["detail_json"],
             deleted_at=row["deleted_at"],
         )
 
     def import_draw_record(self, data: dict[str, Any]) -> int:
         """从配置包恢复一条历史记录（保留原时间，不覆盖现有记录）。"""
-        cur = self.conn.execute(
-            "INSERT INTO draws(created_at, roster_id, roster_name, mode, rule, display, detail_json) "
-            "VALUES(?, NULL, ?, ?, ?, ?, ?)",
-            (
-                data.get("时间") or now_iso(),
-                data.get("名单") or "",
-                data.get("模式") or "single",
-                data.get("规则") or "norepeat",
-                data.get("展示方式") or "auto",
-                json.dumps(data.get("详情") or {}, ensure_ascii=False),
-            ),
+        with self.conn:
+            return self._insert_imported_draw(data, None)
+
+    def _insert_imported_draw(self, data: dict[str, Any], roster_id: int | None) -> int:
+        return self._insert_draw(
+            data.get("时间") or now_iso(),
+            roster_id,
+            data.get("名单") or "",
+            data.get("模式") or "single",
+            data.get("规则") or "norepeat",
+            data.get("展示方式") or "auto",
+            data.get("结果") or [],
+            data.get("详情"),
         )
-        draw_id = int(cur.lastrowid)
-        for idx, item in enumerate(data.get("结果") or []):
-            self.conn.execute(
-                "INSERT INTO draw_results(draw_id, name, group_name, draw_index) VALUES(?, ?, ?, ?)",
-                (draw_id, item.get("name", ""), item.get("group"), idx),
-            )
-        self.conn.commit()
-        return draw_id
+
+    def restore_bundle_data(self, rosters: list[dict], history: list[dict]) -> None:
+        """追加备份数据，整批失败时回滚；仅关联本次恢复的新名单。"""
+        roster_ids: dict[int, int] = {}
+        with self.conn:
+            for roster in rosters:
+                name = roster.get("name") or "导入名单"
+                members = (
+                    (member["name"], member.get("raw", member["name"]), member.get("group"))
+                    for member in (roster.get("members") or [])
+                    if member.get("name")
+                )
+                roster_id = self._insert_roster(f"{name}（配置包导入）", members)
+                if "id" in roster:
+                    roster_ids[roster["id"]] = roster_id
+            # 备份中的历史按数据库 ID 倒序排列。
+            for record in reversed(history):
+                self._insert_imported_draw(record, roster_ids.get(record.get("roster_id")))
+
+    @staticmethod
+    def _draw_filters(
+        roster_id: int | None, start: str | None, end: str | None, alias: str = "d"
+    ) -> tuple[str, list[Any]]:
+        sql = ""
+        params: list[Any] = []
+        if roster_id is not None:
+            sql += f" AND {alias}.roster_id=?"
+            params.append(roster_id)
+        if start:
+            sql += f" AND julianday({alias}.created_at)>=julianday(?)"
+            params.append(start)
+        if end:
+            sql += f" AND julianday({alias}.created_at)<=julianday(?)"
+            params.append(end)
+        return sql, params
 
     def list_draws(
         self,
@@ -420,25 +462,28 @@ class Storage:
         start: str | None = None,
         end: str | None = None,
     ) -> list[DrawRecord]:
-        sql = "SELECT * FROM draws WHERE 1=1"
-        params: list[Any] = []
+        filters, params = self._draw_filters(roster_id, start, end)
         if not include_deleted:
-            sql += " AND deleted_at IS NULL"
-        if roster_id is not None:
-            sql += " AND roster_id=?"
-            params.append(roster_id)
-        if start:
-            sql += " AND created_at>=?"
-            params.append(start)
-        if end:
-            sql += " AND created_at<=?"
-            params.append(end)
-        sql += " ORDER BY id DESC"
-        return [self._draw_from_row(r) for r in self.conn.execute(sql, params)]
+            filters += " AND d.deleted_at IS NULL"
+        return self._read_draws(filters, params)
 
     def get_draw(self, draw_id: int) -> DrawRecord | None:
-        row = self.conn.execute("SELECT * FROM draws WHERE id=?", (draw_id,)).fetchone()
-        return self._draw_from_row(row) if row else None
+        records = self._read_draws(" AND d.id=?", [draw_id])
+        return records[0] if records else None
+
+    def _read_draws(self, filters: str, params: list[Any]) -> list[DrawRecord]:
+        sql = (
+            "SELECT d.*, r.id AS result_id, r.name, r.group_name "
+            "FROM draws d LEFT JOIN draw_results r ON r.draw_id=d.id WHERE 1=1"
+            + filters + " ORDER BY d.id DESC, r.draw_index, r.id"
+        )
+        records: list[DrawRecord] = []
+        for row in self.conn.execute(sql, params):
+            if not records or records[-1].id != row["id"]:
+                records.append(self._draw_from_row(row))
+            if row["result_id"] is not None:
+                records[-1].results.append({"name": row["name"], "group": row["group_name"]})
+        return records
 
     def delete_draw(self, draw_id: int) -> None:
         self.conn.execute(
@@ -452,20 +497,21 @@ class Storage:
         self.conn.commit()
 
     def stats(self, roster_id: int | None = None, start: str | None = None, end: str | None = None) -> list[dict[str, Any]]:
+        filters, params = self._draw_filters(roster_id, start, end, "d2")
+        outer_filters, outer_params = self._draw_filters(roster_id, start, end)
+        # SQLite 从 MAX 对应的行取出原始时间字符串（含时区）。
         sql = (
-            "SELECT r.name AS name, COUNT(*) AS count, MAX(d.created_at) AS last_at "
+            "SELECT r.name, COUNT(*) AS count, "
+            "(SELECT d2.created_at FROM draw_results r2 JOIN draws d2 ON d2.id=r2.draw_id "
+            " WHERE r2.name=r.name AND d2.deleted_at IS NULL AND d2.mode != 'random_groups'"
+            + filters +
+            " ORDER BY julianday(d2.created_at) DESC, d2.id DESC LIMIT 1) AS last_at "
             "FROM draw_results r JOIN draws d ON d.id=r.draw_id "
             "WHERE d.deleted_at IS NULL AND d.mode != 'random_groups'"
+            + outer_filters + " GROUP BY r.name ORDER BY count DESC, r.name"
         )
-        params: list[Any] = []
-        if roster_id is not None:
-            sql += " AND d.roster_id=?"
-            params.append(roster_id)
-        if start:
-            sql += " AND d.created_at>=?"
-            params.append(start)
-        if end:
-            sql += " AND d.created_at<=?"
-            params.append(end)
-        sql += " GROUP BY r.name ORDER BY count DESC, name"
-        return [dict(row) for row in self.conn.execute(sql, params)]
+        params += outer_params
+        return [
+            {"name": row["name"], "count": row["count"], "last_at": row["last_at"]}
+            for row in self.conn.execute(sql, params)
+        ]

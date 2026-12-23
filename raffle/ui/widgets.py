@@ -460,13 +460,14 @@ class CardsWidget(QWidget):
     """趣味翻牌。候选人随机映射到牌背；大名单先选摞再选牌，结束后可展示全部牌。"""
 
     finished = Signal(list)
+    picked = Signal(list)
 
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
         self.settings = settings
         self._all_cards: list[tuple[int, str]] = []
         self._remaining: list[tuple[int, str]] = []
-        self._selected: list[str] = []
+        self._selected: list[tuple[int, str]] = []
         self._selected_cards: set[int] = set()
         self._need = 1
         self._stacked = False
@@ -597,7 +598,7 @@ class CardsWidget(QWidget):
         btn.setFont(make_font(self.settings, 20, bold=self.settings.name_bold))
         btn.setEnabled(False)
         btn.setStyleSheet(self._card_style(True))
-        self._selected.append(name)
+        self._selected.append((card_id, name))
         self._selected_cards.add(card_id)
         self._remaining = [card for card in self._remaining if card[0] != card_id]
         if len(self._selected) >= self._need:
@@ -616,7 +617,8 @@ class CardsWidget(QWidget):
     def _finish(self) -> None:
         self._done = True
         self.show_results()
-        self.finished.emit(list(self._selected))
+        self.finished.emit([name for _, name in self._selected])
+        self.picked.emit([card_id for card_id, _ in self._selected])
 
     def _return_to_stacks(self) -> None:
         self.board.setEnabled(True)
@@ -624,12 +626,13 @@ class CardsWidget(QWidget):
 
     def show_results(self) -> None:
         if self._result is None:
-            if len(self._selected) == 1:
+            names = [name for _, name in self._selected]
+            if len(names) == 1:
                 winner = ResultLabel(self.settings)
-                winner.setText(self._selected[0])
+                winner.setText(names[0])
                 self._result = winner
             else:
-                self._result = ResultsView(self.settings, self._selected)
+                self._result = ResultsView(self.settings, names)
             self._layout.addWidget(self._result, 1)
         self.board.hide()
         self.prompt.hide()

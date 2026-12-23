@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from raffle.models import AppSettings
 from raffle.storage import Storage
+from raffle.ui.import_dialog import ImportDialog
 from raffle.ui.main_window import MainWindow
 from raffle.ui.theme import apply_theme
 from raffle.ui.widgets import CardsWidget, WheelWidget
@@ -161,6 +162,57 @@ def test_cards_allow_selecting_duplicate_names(qapp):
     assert highlighted == 2
     cards.deleteLater()
     qapp.processEvents()
+
+
+def test_cards_record_the_groups_of_selected_members(setup):
+    s, rid = setup
+    s.replace_members(rid, [("同名", "原始一", "甲组"), ("同名", "原始二", "乙组")])
+    w = MainWindow(s)
+    _select(w.mode_combo, "multi")
+    w.count_spin.setValue(2)
+    _select(w.display_combo, "cards")
+    w.start_draw()
+    cards = w.stage._current
+    indexes = [index for index, _ in cards._active]
+    for button in _grid_buttons(cards):
+        button.click()
+
+    expected_groups = ["甲组", "乙组"]
+    assert s.list_draws()[0].results == [
+        {"name": "同名", "group": expected_groups[index]} for index in indexes
+    ]
+
+
+def test_import_preview_follows_source_and_worksheet(setup, tmp_path):
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    workbook.active.append(["第一表"])
+    second = workbook.create_sheet("第二页")
+    second.append(["第二表"])
+    workbook.active = second
+    path = tmp_path / "roster.xlsx"
+    workbook.save(path)
+
+    s, _ = setup
+    dialog = ImportDialog(s)
+    dialog.text_edit.setPlainText("[一组]\n来自文本")
+    _select(dialog.group_mode, "heading")
+    assert dialog.preview.toPlainText() == "来自文本  [一组]"
+    dialog.table_path.setText(str(path))
+    dialog.tabs.setCurrentIndex(1)
+    dialog.table_path.editingFinished.emit()
+    assert dialog.preview.toPlainText() == "第二表"
+    assert dialog.group_mode.currentData() == "none"
+    dialog.sheet_combo.setCurrentText("Sheet")
+    assert dialog.preview.toPlainText() == "第一表"
+    dialog.sheet_combo.setCurrentText("不存在")
+    assert "找不到工作表" in dialog.preview_label.text()
+    assert not dialog.preview.toPlainText()
+    dialog.tabs.setCurrentIndex(0)
+    assert "来自文本" in dialog.preview.toPlainText()
+    dialog.deleteLater()
+    QCoreApplication.sendPostedEvents(dialog, QEvent.DeferredDelete)
 
 
 def test_random_groups_and_group_mode(setup):

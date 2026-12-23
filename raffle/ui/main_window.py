@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QTimer, Qt, QUrl
@@ -281,7 +282,7 @@ class MainWindow(QMainWindow):
         self._menu = QMenu(self)
         self._menu.addAction("导入名单…", self._import_roster)
         self._menu.addAction("抽签统计…", self._open_stats)
-        self._menu.addAction("回收站…", lambda: TrashDialog(self.storage, self).exec())
+        self._menu.addAction("回收站…", self._open_trash)
         self._menu.addSeparator()
         self._menu.addAction("开始新一轮（清空已抽名单）", self._new_round)
         self._menu.addAction("重新抽签…", self.redraw_draw)
@@ -483,8 +484,9 @@ class MainWindow(QMainWindow):
         self.group_combo.blockSignals(True)
         self.group_combo.clear()
         if roster:
+            counts = Counter(member.group_id for member in roster.members)
             for g in roster.groups:
-                self.group_combo.addItem(f"{g.name}（{sum(1 for m in roster.members if m.group_id == g.id)} 人）", g.id)
+                self.group_combo.addItem(f"{g.name}（{counts[g.id]} 人）", g.id)
         self.group_combo.blockSignals(False)
 
     def _reset_session(self) -> None:
@@ -536,14 +538,18 @@ class MainWindow(QMainWindow):
     def _open_stats(self) -> None:
         StatsDialog(self.storage, self).exec()
 
+    def _open_trash(self) -> None:
+        if self.is_animating:
+            QMessageBox.information(self, "请稍候", "当前动画尚未结束。")
+            return
+        dlg = TrashDialog(self.storage, self)
+        dlg.rosters_restored.connect(self._reload_rosters)
+        dlg.exec()
+        dlg.deleteLater()
+
     # ---------------- options ----------------
     def _effective_count(self) -> int:
-        mode = self.mode_combo.currentData()
-        if mode == "single":
-            return 1
-        if mode == "random_groups":
-            return self.count_spin.value()
-        return self.count_spin.value()
+        return 1 if self.mode_combo.currentData() == "single" else self.count_spin.value()
 
     def _on_option_changed(self) -> None:
         if self.is_animating:
@@ -664,9 +670,7 @@ class MainWindow(QMainWindow):
         mode = self.mode_combo.currentData()
         rule = self.rule_combo.currentData() if mode != "random_groups" else "norepeat"
         display = self.display_combo.currentData() or "auto"
-        count = 1 if mode == "single" else self.count_spin.value()
-        if mode == "random_groups":
-            count = self.count_spin.value()
+        count = self._effective_count()
         # 会话身份变化时开新一轮
         key = self._session_identity(roster, mode)
         if self.session_key != key:
@@ -731,7 +735,7 @@ class MainWindow(QMainWindow):
             self.is_animating = True
             widget = CardsWidget(self.settings)
             self._cards_widget = widget
-            widget.finished.connect(self._on_cards_finished)
+            widget.picked.connect(self._on_cards_finished)
             self.stage.set_content(widget, expanded=True)
             widget.start(names, pending["count"])
             return
@@ -819,18 +823,11 @@ class MainWindow(QMainWindow):
                 return
         self._finish_draw(pending)
 
-    def _on_cards_finished(self, names: list) -> None:
+    def _on_cards_finished(self, indexes: list[int]) -> None:
         pending = self.pending
-        if not pending:
+        if not self.is_animating or not pending or pending["display"] != "cards":
             return
-        member_by_name = {}
-        for m in pending["population"]:
-            member_by_name.setdefault(m.name, m)
-        results = []
-        for name in names:
-            m = member_by_name.get(name)
-            results.append({"name": name, "group": m.group_name if m else None})
-        pending["precomputed"] = results
+        results = self._make_results_from_members([pending["available"][i] for i in indexes])
         self._cards_done = True
         self.is_animating = False
         self._record_and_show(pending, results, keep_widget=True)
