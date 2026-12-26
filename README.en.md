@@ -164,11 +164,11 @@ The workflow runs tests first, then packages on `windows-latest` and `macos-late
 ├── run.py                        # Launch script
 ├── requirements.txt
 ├── ruff.toml
-├── LICENSE                       # MITNC-1.0
+├── LICENSE                       # MITNC-1.1
 ├── README.md                     # Chinese README
 └── README.en.md                  # English README
 ```
 
 ## License
 
-This project is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**. See [LICENSE](LICENSE) for the full text.
+This project is licensed under the **MIT + No Capture License (MITNC-1.1)**. See [LICENSE](LICENSE) for the full text.

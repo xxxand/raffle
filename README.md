@@ -164,7 +164,7 @@ bash scripts/build_linux.sh
 ├── run.py                        # 启动脚本
 ├── requirements.txt
 ├── ruff.toml
-├── LICENSE                       # MITNC-1.0
+├── LICENSE                       # MITNC-1.1
 ├── README.md                     # 中文说明
 └── README.en.md                  # English README
 ```
