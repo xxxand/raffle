@@ -53,7 +53,12 @@ QWidget#top QPushButton, QWidget#dock QPushButton {
 QWidget#rules QComboBox, QWidget#rules QSpinBox {
     background:#1b206c; border:1px solid #6166a2; border-radius:6px;
 }
-QWidget#rules QComboBox QAbstractItemView {color:#16194d; background:white; selection-background-color:#e2e6ff;selection-color:#16194d}
+/* 使用列表绘制选项，避免原生菜单沿用按钮的白色文字。 */
+QWidget#rules QComboBox {combobox-popup:0}
+QWidget#rules QComboBox QAbstractItemView {
+    color:#16194d; background:white; selection-background-color:#e2e6ff; selection-color:#16194d;
+}
+QWidget#rules QComboBox QAbstractItemView::item {min-height:32px; padding:0 6px}
 QWidget#top QPushButton:hover, QWidget#dock QPushButton:hover {background:#363a85}
 QWidget#dock QPushButton#primary {
     background:#ffdf9a; border:0; color:#131645; font-size:19px; font-weight:bold;

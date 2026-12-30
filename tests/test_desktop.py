@@ -32,6 +32,23 @@ def window(qt, tmp_path):
     w.close()
 
 
+def test_mode_popup_contrast(window):
+    menu = window.mode
+    menu.showPopup()
+    view = menu.view()
+    for row in (0, 1):
+        rect = view.visualRect(menu.model().index(row, 0))
+        image = view.viewport().grab(rect.adjusted(2, 2, -2, -2)).toImage()
+        # 检查选中行和普通行实际绘制的文字与底色。
+        levels = [
+            image.pixelColor(x, y).lightness()
+            for y in range(image.height())
+            for x in range(image.width())
+        ]
+        assert min(levels) < 100 and max(levels) > 200
+    menu.hidePopup()
+
+
 def test_grouped_records_and_search(window):
     w = window
     w.mode.setCurrentText("按组抽签")
@@ -61,11 +78,13 @@ def test_auto_cannot_be_skipped_and_manual_requires_stop(window):
     w.start_draw()
     assert w.active and not w.rules.isEnabled() and not w.store.history()
     assert not w.close()
-    QTest.qWait(450)
+    w.started -= w.duration
+    w.tick()
     assert not w.active and len(w.store.history()) == 1
     w.method.setCurrentText("手动停止")
     w.start_button.click()
-    QTest.qWait(150)
+    w.started -= w.duration
+    w.tick()
     assert w.active and len(w.store.history()) == 1
     w.start_button.click()
     assert not w.active and len(w.store.history()) == 2
