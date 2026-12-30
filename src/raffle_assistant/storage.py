@@ -129,12 +129,10 @@ class Store:
             ),
         )
         for winner in winners:
-            row = self.connection.execute(
-                "SELECT id FROM people WHERE list_id = ? AND name = ? ORDER BY id LIMIT 1",
+            self.connection.execute(
+                "UPDATE people SET draw_count = draw_count + 1 WHERE list_id = ? AND name = ?",
                 (list_id, winner),
-            ).fetchone()
-            if row:
-                self.connection.execute("UPDATE people SET draw_count = draw_count + 1 WHERE id = ?", (row["id"],))
+            )
         self.connection.commit()
 
     def history(self, list_name: str | None = None) -> list[sqlite3.Row]:
