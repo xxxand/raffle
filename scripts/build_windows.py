@@ -1,4 +1,4 @@
-"""在 Windows 上构建独立运行目录。"""
+"""在目标系统构建独立程序。"""
 
 from __future__ import annotations
 
@@ -16,6 +16,17 @@ subprocess.run(
         "--noconfirm",
         "--clean",
         "--windowed",
+        *(["--onefile"] if sys.platform != "darwin" else []),
+        "--add-data",
+        f"{ROOT / 'src' / 'raffle_assistant' / 'fonts'}:raffle_assistant/fonts",
+        "--add-data",
+        f"{ROOT / 'LICENSE'}:.",
+        "--exclude-module",
+        "numpy",
+        "--exclude-module",
+        "pandas",
+        "--exclude-module",
+        "matplotlib",
         "--name",
         "抽签助手",
         "--paths",

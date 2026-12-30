@@ -1,0 +1,28 @@
+name: Build macOS app
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ".[dev]"
+      - run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - run: python scripts/build_windows.py
+      - run: ditto -c -k --keepParent "dist/抽签助手.app" "dist/抽签助手-macOS.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raffle-macOS
+          path: dist/抽签助手-macOS.zip
+          if-no-files-found: error
