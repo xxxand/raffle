@@ -1,540 +1,637 @@
-"""PySide6 中文桌面界面。"""
+"""抽签助手：主窗口及逐轮抽签流程。"""
 
-from __future__ import annotations
-
-import csv
-import hashlib
-import json
-import re
 import secrets
+import sqlite3
 import sys
-import zipfile
+from datetime import datetime
 from pathlib import Path
+from time import monotonic
 
-from PySide6.QtCore import QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtCore import (
+    QLocale,
+    QLibraryInfo,
+    QStandardPaths,
+    Qt,
+    QTimer,
+    QTranslator,
+    QUrl,
+)
+from PySide6.QtGui import QFontDatabase, QImageReader, QPixmap, QShortcut
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
-    QHBoxLayout,
-    QInputDialog,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QMessageBox,
-    QPushButton,
-    QSpinBox,
-    QTextEdit,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from raffle_assistant.draw import DrawError, draw, split_groups
-from raffle_assistant.importers import PRESET_PATTERNS, load_file, split_text
-from raffle_assistant.storage import Store
+from .draw import draw, pools, split_groups
+from .files import DEFAULTS, backup, restore, save_settings, settings_from
+from .history import History
+from .lists import ImportDialog, Lists
+from .settings import Settings
+from .stage import Background, Cards, Stage
+from .storage import Store
+from .widgets import Panel, ask, button, combo, guarded, line, number
+
 
 APP_NAME = "抽签助手"
+STYLE = """
+QWidget#top, QWidget#dock, QWidget#rules, QWidget#scroll {background:transparent;border:0}
+QWidget#top QPushButton, QWidget#dock QPushButton, QWidget#rules QComboBox,
+QWidget#rules QSpinBox, QWidget#rules QCheckBox, QWidget#rules QLabel {
+    color:white; font-size:15px; padding:7px 10px;
+}
+QWidget#top QPushButton, QWidget#dock QPushButton {
+    background:rgba(8,10,73,105); border-radius:6px;border:1px solid rgba(255,255,255,48)
+}
+QWidget#rules QComboBox, QWidget#rules QSpinBox {
+    background:#1b206c; border:1px solid #6166a2; border-radius:6px;
+}
+QWidget#rules QComboBox QAbstractItemView {color:#16194d; background:white; selection-background-color:#e2e6ff;selection-color:#16194d}
+QWidget#top QPushButton:hover, QWidget#dock QPushButton:hover {background:#363a85}
+QWidget#dock QPushButton#primary {
+    background:#ffdf9a; border:0; color:#131645; font-size:19px; font-weight:bold;
+    border-radius:22px; padding:10px 38px;
+}
+QWidget#dock QPushButton#primary:hover {background:#ffedc2}
+QWidget#top QPushButton:disabled, QWidget#dock QPushButton:disabled {color:#9598c2}
+QWidget#top QPushButton:focus, QWidget#dock QPushButton:focus {border:1px solid #ffdf9a}
+QLabel#detail {font-size:15px;color:#e3e6ff;padding:4px}
+"""
 
 
-def data_directory() -> Path:
-    base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
-    return Path(base) if base else Path.home() / ".chouqian-zhushou"
-
-
-def hash_password(password: str, salt: bytes | None = None) -> str:
-    salt = salt or secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310_000)
-    return f"{salt.hex()}:{digest.hex()}"
-
-
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        salt_hex, digest_hex = stored.split(":", 1)
-        salt = bytes.fromhex(salt_hex)
-    except (ValueError, AttributeError):
-        return False
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310_000)
-    return secrets.compare_digest(digest.hex(), digest_hex)
-
-
-class ImportDialog(QDialog):
-    def __init__(self, parent: QWidget):
-        super().__init__(parent)
-        self.setWindowTitle("导入名单")
-        self.setMinimumWidth(460)
-        self.file_path: str | None = None
-        layout = QFormLayout(self)
-        self.source = QComboBox()
-        self.source.addItems(["粘贴/输入文本", "从文件导入"])
-        self.text = QTextEdit()
-        self.text.setMaximumHeight(120)
-        self.text.setPlaceholderText("每行一项，也可以选择其他分隔符")
-        self.separator = QComboBox()
-        self.separator.addItems(["换行", "逗号", "制表符", "空格"])
-        self.custom_separator = QLineEdit()
-        self.custom_separator.setPlaceholderText("可选：自定义分隔符")
-        self.pattern = QComboBox()
-        self.pattern.addItem("不提取", None)
-        for label, expression in PRESET_PATTERNS.items():
-            self.pattern.addItem(label, expression)
-        self.pattern.addItem("自定义正则…", "__custom__")
-        self.range = QLineEdit()
-        self.range.setPlaceholderText("Excel 范围，可留空，例如 A1:B40")
-        self.browse = QPushButton("选择文件…")
-        self.browse.clicked.connect(self.choose_file)
-        self.file_label = QLabel("未选择文件")
-        layout.addRow("导入方式", self.source)
-        layout.addRow("文本内容", self.text)
-        layout.addRow("分隔符", self.separator)
-        layout.addRow("自定义分隔符", self.custom_separator)
-        layout.addRow("正则提取", self.pattern)
-        layout.addRow("Excel 范围", self.range)
-        layout.addRow(self.browse, self.file_label)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addRow(buttons)
-
-    def choose_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择名单文件",
-            "",
-            "支持的文件 (*.txt *.md *.docx *.csv *.xlsx *.xlsm);;所有文件 (*)",
-        )
-        if path:
-            self.file_path = path
-            self.file_label.setText(Path(path).name)
-            self.source.setCurrentIndex(1)
-
-    def parsed_names(self) -> list[str]:
-        if self.source.currentIndex() == 0:
-            separator = self.custom_separator.text() or self.separator.currentText()
-            names = split_text(self.text.toPlainText(), separator)
-        else:
-            if not self.file_path:
-                raise ValueError("请先选择名单文件。")
-            separator = self.custom_separator.text() or self.separator.currentText()
-            names = load_file(
-                self.file_path,
-                separator=separator,
-                cell_range=self.range.text().strip() or None,
-            )
-        pattern = self.pattern.currentData()
-        if pattern == "__custom__":
-            pattern, ok = QInputDialog.getText(self, "自定义正则", "输入正则表达式：")
-            if not ok or not pattern:
-                return names
-        if pattern:
-            from raffle_assistant.importers import apply_extractor
-
-            names = apply_extractor(names, pattern)
-        return names
+def data_directory():
+    path = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
+    return Path(path) if path else Path.home() / ".chouqian-zhushou"
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, folder=None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.resize(1280, 800)
-        self.setMinimumSize(760, 520)
-        self.data_dir = data_directory()
-        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.data_dir = Path(folder) if folder else data_directory()
         self.store = Store(self.data_dir / "raffle.db")
-        self.settings_path = self.data_dir / "settings.json"
-        self.settings = self.read_settings()
-        self.store.ensure_list()
-        self.candidates: list[str] = []
+        try:
+            self.settings = settings_from(
+                (self.data_dir / "settings.json").read_text(encoding="utf8")
+            )
+        except (OSError, ValueError, TypeError):
+            self.settings = DEFAULTS.copy()
         self.active = False
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.roll_tick)
-        self.remaining_ticks = 0
-        self.result_names: list[str] = []
-        self.last_result: list[str] = []
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.timeout.connect(self.tick)
+        self.pause = QTimer(self)
+        self.pause.setSingleShot(True)
+        self.pause.timeout.connect(self.begin_round)
+        self.music, self.effect = QMediaPlayer(self), QMediaPlayer(self)
+        for player in (self.music, self.effect):
+            player.setAudioOutput(QAudioOutput(player))
+            player.errorOccurred.connect(
+                lambda _, msg: self.detail.setText("音频播放失败：" + msg)
+            )
+        self.music.setLoops(QMediaPlayer.Infinite)
         self.build_ui()
-        self.refresh_lists()
+        self.load_controls()
         self.apply_theme()
+        self.fit_screen()
+        if self.settings["fullscreen"]:
+            self.toggle_fullscreen()
 
-    def read_settings(self) -> dict[str, object]:
-        try:
-            return json.loads(self.settings_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {"title": APP_NAME, "duration": 2, "background": "#04055f"}
+    def fit_screen(self):
+        area = self.screen().availableGeometry()
+        self.resize(min(1920, area.width() - 24), min(1080, area.height() - 64))
+        self.move(area.center() - self.rect().center())
 
-    def save_settings(self) -> None:
-        self.settings_path.write_text(
-            json.dumps(self.settings, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-
-    def build_ui(self) -> None:
-        central = QWidget()
-        central.setObjectName("central")
-        root = QVBoxLayout(central)
-        root.setContentsMargins(44, 30, 44, 28)
-        top = QHBoxLayout()
-        self.title = QLineEdit(str(self.settings.get("title", APP_NAME)))
-        self.title.setObjectName("title")
-        self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.title.setMaxLength(80)
-        self.title.editingFinished.connect(self.update_title)
-        top.addWidget(self.title, 1)
-        self.fullscreen_button = QPushButton("全屏")
-        self.fullscreen_button.clicked.connect(self.toggle_fullscreen)
-        top.addWidget(self.fullscreen_button)
-        root.addLayout(top)
-
-        self.result = QLabel("准备开始")
-        self.result.setObjectName("result")
-        self.result.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.result.setWordWrap(True)
-        root.addWidget(self.result, 1)
-
-        self.detail = QLabel("选择名单并设置抽签方式")
+    def build_ui(self):
+        self.background = Background()
+        self.setCentralWidget(self.background)
+        root = QVBoxLayout(self.background)
+        root.setContentsMargins(16, 12, 16, 16)
+        self.top = QWidget()
+        self.top.setObjectName("top")
+        self.full = button("全屏", self.toggle_fullscreen)
+        self.actions = [
+            button("导入名单", self.import_people),
+            button("名单管理", lambda: Lists(self).exec()),
+            button("历史与导出", lambda: History(self).exec()),
+            button("设置", self.open_settings),
+        ]
+        self.top.setLayout(line(*self.actions, None, self.full))
+        root.addWidget(self.top)
+        self.stage = Stage()
+        root.addWidget(self.stage, 1)
+        self.detail = QLabel()
+        self.detail.setTextFormat(Qt.PlainText)
+        self.detail.setAlignment(Qt.AlignCenter)
         self.detail.setObjectName("detail")
-        self.detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.detail.setWordWrap(True)
         root.addWidget(self.detail)
-
-        controls = QHBoxLayout()
-        self.list_box = QComboBox()
-        self.list_box.currentTextChanged.connect(self.refresh_people)
-        self.mode = QComboBox()
-        self.mode.addItems(["单人抽签", "多人抽签", "连续抽签"])
-        self.count = QSpinBox()
-        self.count.setRange(1, 9999)
-        self.count.setValue(1)
+        self.list_box = combo([])
+        self.list_box.setMinimumContentsLength(8)
+        self.mode = combo(["单人抽签", "多人抽签", "连续抽签", "按组抽签", "随机分组"])
+        self.method = combo(["自动滚动", "手动停止", "转盘", "翻牌", "直接分组"])
+        self.group_box = combo([])
+        self.group_by = combo(["按组数", "按每组人数"])
+        self.group_by.setMinimumContentsLength(6)
+        self.count = number()
+        self.rounds = number(3)
+        self.count_label = QLabel("人数")
+        self.round_label = QLabel("轮数")
         self.allow_repeat = QCheckBox("允许重复")
-        self.method = QComboBox()
-        self.method.addItems(["自动滚动", "手动停止"])
-        self.start_button = QPushButton("开始抽签")
-        self.start_button.setObjectName("primary")
-        self.start_button.clicked.connect(self.start_draw)
-        controls.addWidget(QLabel("名单"))
-        controls.addWidget(self.list_box, 2)
-        controls.addWidget(QLabel("模式"))
-        controls.addWidget(self.mode)
-        controls.addWidget(QLabel("人数/轮数"))
-        controls.addWidget(self.count)
-        controls.addWidget(self.allow_repeat)
-        controls.addWidget(self.method)
-        controls.addWidget(self.start_button)
-        root.addLayout(controls)
-
-        actions = QHBoxLayout()
-        for label, callback in [
-            ("名单管理", self.create_list),
-            ("导入名单", self.import_people),
-            ("随机分组", self.make_groups),
-            ("查看历史", self.show_history),
-            ("导出中奖名单", self.export_winners),
-            ("导出完整配置", self.export_configuration),
-            ("设置", self.open_settings),
-        ]:
-            button = QPushButton(label)
-            button.clicked.connect(callback)
-            actions.addWidget(button)
-        root.addLayout(actions)
-        self.setCentralWidget(central)
-
-    def apply_theme(self) -> None:
-        background = str(self.settings.get("background", "#04055f"))
-        self.setStyleSheet(
-            f"""
-            QWidget#central {{ background: {background}; color: white; }}
-            QLineEdit, QComboBox, QSpinBox, QListWidget {{
-                background: #ffffff; color: #172033; border: 1px solid #d3d8e3;
-                border-radius: 7px; padding: 8px;
-            }}
-            QLineEdit#title {{ background: transparent; color: white; border: 0; font-size: 32px; font-weight: 600; }}
-            QLabel#result {{ color: white; font-size: 58px; font-weight: 600; }}
-            QLabel#detail {{ color: #d9dcf0; font-size: 16px; padding: 10px; }}
-            QPushButton {{
-                background: #ffffff; color: #15192a; border: 0; border-radius: 8px;
-                padding: 10px 15px; font-size: 14px;
-            }}
-            QPushButton:hover {{ background: #e8eaff; }}
-            QPushButton#primary {{ background: #ffd166; color: #182044; font-weight: 700; }}
-            QCheckBox {{ color: white; }}
-            """
+        self.rules = QWidget()
+        self.rules.setObjectName("rules")
+        self.rules.setLayout(
+            line(
+                None,
+                self.list_box,
+                self.mode,
+                self.group_box,
+                self.group_by,
+                self.count_label,
+                self.count,
+                self.round_label,
+                self.rounds,
+                self.allow_repeat,
+                self.method,
+                None,
+            )
         )
-        font = QFont("Noto Serif CJK SC", 10)
-        QApplication.instance().setFont(font)
+        scroll = QScrollArea()
+        scroll.setObjectName("scroll")
+        scroll.setWidgetResizable(True)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(self.rules)
+        scroll.setFixedHeight(self.rules.sizeHint().height() + 24)
+        root.addWidget(scroll)
+        dock = QWidget()
+        dock.setObjectName("dock")
+        self.start_button = button("开始抽签", self.start_draw)
+        self.start_button.setObjectName("primary")
+        self.reset = button("重置候选池", self.reset_pool)
+        self.redraw = button("重新抽签", lambda: self.start_draw(True))
+        dock.setLayout(line(None, self.reset, self.start_button, self.redraw, None))
+        root.addWidget(dock)
+        self.setStyleSheet(STYLE)
+        self.list_box.currentTextChanged.connect(self.refresh_people)
+        self.mode.currentTextChanged.connect(self.mode_changed)
+        self.group_box.currentIndexChanged.connect(self.status)
+        self.count.valueChanged.connect(self.mode_changed)
+        self.allow_repeat.toggled.connect(self.status)
+        QShortcut("F11", self, activated=self.toggle_fullscreen)
+        QShortcut(
+            "Esc",
+            self,
+            activated=lambda: self.toggle_fullscreen() if self.isFullScreen() else None,
+        )
 
-    def selected_list(self) -> str:
-        return self.list_box.currentText() or "默认名单"
+    def load_controls(self):
+        s = self.settings
+        self.refresh_lists(s["roster"])
+        self.count.setValue(s["count"])
+        self.rounds.setValue(s["rounds"])
+        self.allow_repeat.setChecked(s["repeat"])
+        self.group_by.setCurrentText(s["group_by"])
+        self.group_box.setCurrentIndex(max(0, self.group_box.findData(s["group"])))
+        self.mode.setCurrentText(s["mode"])
+        self.method.setCurrentText(s["method"])
+        self.mode_changed()
 
-    def refresh_lists(self) -> None:
-        selected = self.list_box.currentText()
+    def save_controls(self):
+        self.settings.update(
+            roster=self.selected_list(),
+            mode=self.mode.currentText(),
+            method=self.method.currentText(),
+            count=self.count.value(),
+            rounds=self.rounds.value(),
+            repeat=self.allow_repeat.isChecked(),
+            group=self.group_box.currentData() or "",
+            group_by=self.group_by.currentText(),
+        )
+        save_settings(self.data_dir, self.settings)
+
+    def apply_theme(self):
+        s = self.settings
+        self.stage.title = s["title"]
+        self.stage.size_limit = s["size"]
+        self.stage.update()
+        self.background.color = s["background"]
+        self.background.pixmap = None
+        if s["image"]:
+            reader = QImageReader(str(self.data_dir / "assets" / s["image"]))
+            reader.setAutoTransform(True)
+            size = reader.size()
+            if size.isValid() and max(size.width(), size.height()) > 4096:
+                reader.setScaledSize(size.scaled(4096, 4096, Qt.KeepAspectRatio))
+            self.background.pixmap = QPixmap.fromImage(reader.read())
+        self.background.update()
+        for player, key, volume in (
+            (self.music, "music", "volume"),
+            (self.effect, "effect", "effect_volume"),
+        ):
+            player.stop()
+            player.setSource(
+                QUrl.fromLocalFile(str(self.data_dir / "assets" / s[key]))
+                if s[key]
+                else QUrl()
+            )
+            player.audioOutput().setVolume(s[volume] / 100)
+
+    def selected_list(self):
+        return self.list_box.currentText()
+
+    def refresh_lists(self, name=""):
+        selected = name or self.selected_list()
+        names = self.store.list_names()
+        if not names:
+            fallback = "默认名单"
+            while fallback in self.store.list_names(include_deleted=True):
+                fallback += "（新）"
+            self.store.ensure_list(fallback)
+            names = [fallback]
         self.list_box.blockSignals(True)
         self.list_box.clear()
-        self.list_box.addItems(self.store.list_names())
-        if selected:
-            index = self.list_box.findText(selected)
-            if index >= 0:
-                self.list_box.setCurrentIndex(index)
+        self.list_box.addItems(names)
+        self.list_box.setCurrentText(selected)
         self.list_box.blockSignals(False)
         self.refresh_people()
 
-    def refresh_people(self) -> None:
-        if not hasattr(self, "detail"):
-            return
-        people = self.store.people(self.selected_list())
-        self.candidates = [person["name"] for person in people]
-        self.detail.setText(f"{self.selected_list()} · 共 {len(self.candidates)} 人")
+    def refresh_people(self):
+        self.people = self.store.people(self.selected_list())
+        self.group_box.blockSignals(True)
+        self.group_box.clear()
+        self.group_box.addItem("全部分组", "")
+        for name in dict.fromkeys(
+            p["group_name"] for p in self.people if p["group_name"]
+        ):
+            self.group_box.addItem(name, name)
+        self.group_box.blockSignals(False)
+        self.stage.show_text("准备开始" if self.people else "请导入名单")
+        self.mode_changed()
 
-    def import_people(self) -> None:
-        dialog = ImportDialog(self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        try:
-            names = dialog.parsed_names()
-        except (ValueError, OSError, re.error) as error:
-            QMessageBox.warning(self, "导入失败", str(error))
-            return
-        if not names:
-            QMessageBox.warning(self, "没有名单", "没有解析出有效项目，请检查导入内容和正则设置。")
-            return
-        replace = QMessageBox.question(
-            self,
-            "导入名单",
-            f"解析出 {len(names)} 项。替换当前名单吗？\n选择“否”将追加到当前名单。",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Yes,
+    def mode_changed(self):
+        mode = self.mode.currentText()
+        grouped = mode == "按组抽签"
+        split = mode == "随机分组"
+        self.group_by.setVisible(split)
+        self.group_box.setVisible(grouped)
+        self.count.setVisible(mode != "单人抽签")
+        self.count_label.setVisible(not split and mode != "单人抽签")
+        self.count_label.setText(
+            "每组" if grouped else "每轮" if mode == "连续抽签" else "人数"
         )
-        try:
-            if replace == QMessageBox.StandardButton.Yes:
-                self.store.replace_people(self.selected_list(), names)
-            elif replace == QMessageBox.StandardButton.No:
-                self.store.add_people(self.selected_list(), names)
-            else:
-                return
-        except PermissionError as error:
-            QMessageBox.warning(self, "名单已锁定", str(error))
-            return
-        self.refresh_people()
-        self.result.setText(f"已导入 {len(names)} 项")
+        self.rounds.setVisible(mode == "连续抽签")
+        self.round_label.setVisible(mode == "连续抽签")
+        self.allow_repeat.setVisible(not split)
+        permitted = {"直接分组", "翻牌"} if split else {"自动滚动", "手动停止", "翻牌"}
+        if mode == "单人抽签" or (mode == "连续抽签" and self.count.value() == 1):
+            permitted.add("转盘")
+        for i in range(self.method.count()):
+            enabled = self.method.itemText(i) in permitted
+            self.method.model().item(i).setEnabled(enabled)
+            self.method.view().setRowHidden(i, not enabled)
+        if self.method.currentText() not in permitted:
+            self.method.setCurrentText("直接分组" if split else "自动滚动")
+        self.status()
 
-    def start_draw(self) -> None:
-        if self.active:
-            if self.method.currentText() == "手动停止":
-                self.finish_draw()
+    def status(self):
+        split = self.mode.currentText() == "随机分组"
+        group = (
+            self.group_box.currentData()
+            if self.mode.currentText() == "按组抽签"
+            else ""
+        )
+        entries = [p for p in self.people if not group or p["group_name"] == group]
+        remaining = sum(not p["used"] for p in entries)
+        available = (
+            len(entries) if self.allow_repeat.isChecked() or split else remaining
+        )
+        text = f"共 {len(entries)} 人　可抽 {available} 人"
+        if self.mode.currentText() == "按组抽签" and not group:
+            text += f"　共 {self.group_box.count() - 1} 组"
+        if not self.people:
+            text = "可直接粘贴姓名，或从 Word、Excel 和文本文件导入"
+        self.detail.setText(text)
+        self.start_button.setText(
+            "导入名单" if not self.people else "开始分组" if split else "开始抽签"
+        )
+        self.reset.setEnabled(not split and any(p["used"] for p in self.people))
+        self.redraw.setVisible(not split)
+        self.redraw.setEnabled(bool(self.people))
+
+    def import_people(self):
+        ImportDialog(self).exec()
+
+    @guarded
+    def open_settings(self):
+        self.save_controls()
+        Settings(self).exec()
+
+    @guarded
+    def transfer(self, importing):
+        if not importing:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出完整配置", "抽签助手.zip", "ZIP (*.zip)"
+            )
+            if path:
+                backup(path, self.store, self.settings)
+                QMessageBox.information(
+                    self, "导出完成", "设置、名单、记录及媒体资源已打包。"
+                )
             return
-        if self.last_result:
-            confirmation = QMessageBox.question(
+        path, _ = QFileDialog.getOpenFileName(self, "导入完整配置", "", "ZIP (*.zip)")
+        if not path:
+            return
+        dest = self.data_dir / datetime.now().strftime("恢复前-%Y%m%d-%H%M%S-%f.zip")
+
+        def confirm(names, count):
+            if not ask(
                 self,
-                "重新抽签",
-                "已有抽签结果。重新抽签会保留旧记录，并从当前名单重新抽取，是否继续？",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if confirmation != QMessageBox.StandardButton.Yes:
-                return
-        try:
-            if self.mode.currentText() == "连续抽签":
-                if not self.allow_repeat.isChecked() and self.count.value() > len(self.candidates):
-                    raise DrawError("连续抽签轮数不能超过当前人数。")
-                self.pending_count = self.count.value()
-            else:
-                self.pending_count = self.count.value() if self.mode.currentText() == "多人抽签" else 1
-            if not self.candidates:
-                raise DrawError("名单为空，请先导入名单。")
-            if not self.allow_repeat.isChecked() and self.pending_count > len(self.candidates):
-                raise DrawError(f"抽取人数不能超过当前候选人数（{len(self.candidates)} 人）。")
-        except DrawError as error:
-            QMessageBox.warning(self, "无法抽签", str(error))
-            return
-        duration = max(0, int(self.settings.get("duration", 2)))
-        if self.method.currentText() == "自动滚动" and duration == 0:
-            self.finish_draw()
-            return
-        self.active = True
-        self.start_button.setText("停止并揭晓" if self.method.currentText() == "手动停止" else "滚动中…")
-        self.remaining_ticks = duration * 24
-        self.timer.start(42)
-        if self.method.currentText() == "自动滚动":
-            self.remaining_ticks = max(1, self.remaining_ticks)
+                "确认覆盖本机数据",
+                f"即将恢复 {len(names)} 套名单、{count} 条记录：\n"
+                f"{'、'.join(names[:8])}\n当前数据将自动备份到：\n{dest}\n继续恢复？",
+            ):
+                return False
+            backup(dest, self.store, self.settings)
+            return True
 
-    def roll_tick(self) -> None:
-        if self.candidates:
-            self.result.setText(secrets.choice(self.candidates))
-        if self.method.currentText() == "自动滚动":
-            self.remaining_ticks -= 1
-            if self.remaining_ticks <= 0:
-                self.finish_draw()
-
-    def finish_draw(self) -> None:
-        if not self.active and not getattr(self, "pending_count", 0):
-            return
-        self.timer.stop()
-        self.active = False
-        self.start_button.setText("开始抽签")
-        try:
-            result = draw(
-                self.candidates,
-                self.pending_count,
-                allow_repeat=self.allow_repeat.isChecked(),
-            )
-        except DrawError as error:
-            QMessageBox.warning(self, "无法完成抽签", str(error))
-            self.pending_count = 0
-            return
-        self.result_names = list(result.winners)
-        self.result.setText("　 · 　".join(self.result_names))
-        self.store.record_draw(
-            self.selected_list(),
-            mode=self.mode.currentText(),
-            settings={
-                "count": len(self.result_names),
-                "allow_repeat": self.allow_repeat.isChecked(),
-                "display": self.method.currentText(),
-            },
-            candidates=self.candidates.copy(),
-            winners=self.result_names.copy(),
-        )
-        self.last_result = self.result_names.copy()
-        self.result_names = []
-        self.pending_count = 0
-        self.refresh_people()
-
-    def create_list(self) -> None:
-        name, ok = QInputDialog.getText(self, "新建名单", "输入名单名称：")
-        if not ok or not name.strip():
-            return
-        self.store.ensure_list(name.strip())
-        self.refresh_lists()
-        self.list_box.setCurrentText(name.strip())
-
-    def make_groups(self) -> None:
-        if not self.candidates:
-            QMessageBox.warning(self, "名单为空", "请先导入名单。")
-            return
-        count, ok = QInputDialog.getInt(self, "随机分组", "分成几组？", 2, 1, len(self.candidates))
-        if not ok:
-            return
-        groups = split_groups(self.candidates, group_count=count)
-        text = "\n\n".join(f"第 {index} 组：{'、'.join(group)}" for index, group in enumerate(groups, 1))
-        QMessageBox.information(self, "随机分组结果", text)
-
-    def show_history(self) -> None:
-        history = self.store.history(self.selected_list())
-        if not history:
-            QMessageBox.information(self, "抽签记录", "当前名单还没有抽签记录。")
-            return
-        lines = [
-            f"{row['created_at']}  {row['mode']}  →  {'、'.join(json.loads(row['winners_json']))}"
-            for row in history[:100]
-        ]
-        QMessageBox.information(self, "抽签记录（最近 100 条）", "\n".join(lines))
-
-    def export_winners(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "导出抽签记录", "抽签记录.csv", "CSV 文件 (*.csv)")
-        if not path:
-            return
-        history = self.store.history(self.selected_list())
-        with open(path, "w", encoding="utf-8-sig", newline="") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(["时间", "抽签模式", "中奖名单", "名单快照", "设置"])
-            for row in reversed(history):
-                writer.writerow([
-                    row["created_at"],
-                    row["mode"],
-                    "、".join(json.loads(row["winners_json"])),
-                    "、".join(json.loads(row["candidates_json"])),
-                    row["settings_json"],
-                ])
-        QMessageBox.information(self, "导出完成", f"已导出 {len(history)} 条抽签记录。")
-
-    def export_configuration(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            "导出完整配置",
-            "抽签助手-完整配置.zip",
-            "ZIP 文件 (*.zip)",
-        )
-        if not path:
-            return
-        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.write(self.settings_path, "settings.json")
-            archive.write(self.store.path, "raffle.db")
-            assets = self.data_dir / "assets"
-            if assets.exists():
-                for resource in assets.rglob("*"):
-                    if resource.is_file():
-                        archive.write(resource, str(Path("assets") / resource.relative_to(assets)))
-        QMessageBox.information(self, "导出完成", "已打包本机设置、名单、抽签记录及资源文件。")
-
-    def open_settings(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("设置")
-        form = QFormLayout(dialog)
-        duration = QSpinBox()
-        duration.setRange(0, 120)
-        duration.setValue(int(self.settings.get("duration", 2)))
-        color = QLineEdit(str(self.settings.get("background", "#04055f")))
-        form.addRow("自动滚动时长（秒）", duration)
-        form.addRow("背景颜色（十六进制）", color)
-        location = QLabel(str(self.data_dir))
-        location.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        form.addRow("数据保存位置", location)
-        lock_button = QPushButton("锁定/解锁当前名单…")
-        lock_button.clicked.connect(self.toggle_lock)
-        form.addRow(lock_button)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        form.addRow(buttons)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            if not color.text().startswith("#") or len(color.text()) != 7:
-                QMessageBox.warning(self, "颜色格式错误", "请输入 #RRGGBB 格式颜色。")
-                return
-            self.settings["duration"] = duration.value()
-            self.settings["background"] = color.text()
-            self.save_settings()
+        values = restore(path, self.store, confirm)
+        if values:
+            self.settings = values
+            self.load_controls()
             self.apply_theme()
+            return True
 
-    def toggle_lock(self) -> None:
-        name = self.selected_list()
-        digest = self.store.password_hash(name)
-        if digest:
-            password, ok = QInputDialog.getText(self, "解锁名单", "输入名单密码：", QLineEdit.EchoMode.Password)
-            if ok and verify_password(password, digest):
-                self.store.set_locked(name, False)
-                QMessageBox.information(self, "名单已解锁", "现在可以编辑名单。")
-            elif ok:
-                QMessageBox.warning(self, "密码错误", "密码不正确。")
+    @guarded
+    def reset_pool(self):
+        if ask(
+            self,
+            "重置候选池",
+            "确认让本名单所有人重新参与？历史和累计次数保留，本次重置将写入日志。",
+        ):
+            self.store.record_draw(
+                self.selected_list(),
+                mode="重置候选池",
+                settings={},
+                candidates=self.people,
+                winners=[],
+            )
+            self.refresh_people()
+
+    def set_busy(self, busy):
+        self.active = busy
+        for control in [*self.actions, self.rules, self.reset, self.redraw]:
+            control.setEnabled(not busy)
+        self.start_button.setEnabled(not busy)
+        if not busy:
+            self.timer.stop()
+            self.pause.stop()
+            self.music.stop()
+            self.people = self.store.people(self.selected_list())
+            self.status()
+
+    @guarded
+    def start_draw(self, redraw=False):
+        if self.active:
+            if self.method.currentText() == "手动停止" and self.timer.isActive():
+                self.finish_round()
+            return
+        if not self.people:
+            self.import_people()
+            return
+        self.save_controls()
+        mode = self.mode.currentText()
+        if mode == "随机分组":
+            self.make_groups()
+            return
+        self.n = 1 if mode == "单人抽签" else self.count.value()
+        self.total = self.rounds.value() if mode == "连续抽签" else 1
+        self.repeat = self.allow_repeat.isChecked()
+        self.group = self.group_box.currentData() if mode == "按组抽签" else ""
+        self.turn = 1
+        self.task = secrets.token_hex(8)
+        self.again = redraw
+        if redraw and not ask(
+            self,
+            "确认重新抽签",
+            "本次重抽将另记一条结果，原结果和累计次数保留。不重复时仍从剩余人员中抽取。继续？",
+        ):
+            return
+        self.groups = pools(
+            self.people,
+            repeat=self.repeat,
+            grouped=mode == "按组抽签",
+            group=self.group,
+            count=self.n,
+            rounds=self.total,
+        )
+        self.set_busy(True)
+        if self.settings["music"]:
+            self.music.play()
+        self.begin_round()
+
+    def begin_round(self):
+        self.candidates = [p for group in self.groups.values() for p in group]
+        self.cards = None
+        method = self.method.currentText()
+        self.start_button.setText("抽签中…")
+        self.detail.setText(
+            f"第 {self.turn} / {self.total} 轮　候选 {len(self.candidates)} 人"
+        )
+        if method == "翻牌":
+            self.cards = Cards(self, self.groups, self.n, self.repeat)
+            if not self.cards.exec():
+                self.set_busy(False)
+                return
+            self.winners = self.cards.winners
         else:
-            password, ok = QInputDialog.getText(self, "锁定名单", "设置名单密码：", QLineEdit.EchoMode.Password)
-            if ok and password:
-                self.store.set_locked(name, True, hash_password(password))
-                QMessageBox.information(self, "名单已锁定", "请妥善保管密码；遗忘后需从备份恢复或删除名单数据。")
+            self.winners = [
+                p
+                for group in self.groups.values()
+                for p in draw(group, self.n, allow_repeat=self.repeat).winners
+            ]
+        self.duration = self.settings["wheel" if method == "转盘" else "duration"]
+        self.started = monotonic()
+        self.next_change = self.started
+        self.cursor = 0
+        if method == "手动停止":
+            self.start_button.setText("停止并揭晓")
+            self.start_button.setEnabled(True)
+        if method == "转盘":
+            self.stage.make_wheel(self.candidates)
+            self.stage.text = ""
+            self.target = 1800 - self.candidates.index(self.winners[0]) * 360 / len(
+                self.candidates
+            )
+        if method == "翻牌" or (not self.duration and method != "手动停止"):
+            self.finish_round()
+        else:
+            self.timer.start(16)
+            self.tick()
 
-    def update_title(self) -> None:
-        self.settings["title"] = self.title.text().strip() or APP_NAME
-        self.title.setText(str(self.settings["title"]))
-        self.save_settings()
+    def tick(self):
+        now = monotonic()
+        method = self.method.currentText()
+        fraction = 0 if method == "手动停止" else (now - self.started) / self.duration
+        if fraction >= 1:
+            self.finish_round()
+        elif method == "转盘":
+            self.stage.angle = self.target * (1 - (1 - fraction) ** 3)
+            self.stage.update()
+        elif now >= self.next_change:
+            index = (
+                secrets.randbelow(len(self.candidates))
+                if self.settings["shuffle"]
+                else self.cursor % len(self.candidates)
+            )
+            self.stage.show_text(self.candidates[index]["name"])
+            self.cursor += 1
+            self.next_change = now + self.settings["speed"] / 1000 * (
+                1 + 5 * fraction**4
+            )
 
-    def toggle_fullscreen(self) -> None:
+    def finish_round(self):
+        self.timer.stop()
+        self.start_button.setEnabled(False)
+        mode = self.mode.currentText()
+        method = self.method.currentText()
+        opts = {
+            "task": self.task,
+            "round": self.turn,
+            "rounds": self.total,
+            "count": self.n,
+            "allow_repeat": self.repeat,
+            "display": method,
+            "redraw": self.again,
+            "group": self.group,
+            "groups": [p["group_name"] or "" for p in self.winners],
+        }
+        try:
+            self.store.record_draw(
+                self.selected_list(),
+                mode=mode,
+                settings=opts,
+                candidates=self.candidates,
+                winners=self.winners,
+            )
+        except (ValueError, sqlite3.Error) as exc:
+            self.set_busy(False)
+            QMessageBox.warning(self, "结果未保存", str(exc))
+            return
+        if self.settings["effect"]:
+            self.effect.stop()
+            self.effect.play()
+        names = [
+            f"{p['group_name']}：{p['name']}" if mode == "按组抽签" else p["name"]
+            for p in self.winners
+        ]
+        text = "　·　".join(names)
+        if method == "转盘":
+            self.stage.angle = self.target
+            self.stage.text = text
+            self.stage.update()
+        else:
+            self.stage.show_text(text)
+        if self.cards:
+            self.cards.reveal(self.settings["all_cards"])
+        if self.turn < self.total:
+            if not self.repeat:
+                used = {p["id"] for p in self.winners}
+                self.groups = {
+                    k: [p for p in entries if p["id"] not in used]
+                    for k, entries in self.groups.items()
+                }
+            self.turn += 1
+            self.start_button.setText("下一轮…")
+            self.pause.start(1100)
+        else:
+            self.set_busy(False)
+            if self.total > 1:
+                self.detail.setText(f"已完成 {self.total} 轮，可在历史中查看每轮结果")
+
+    def make_groups(self):
+        name = self.selected_list()
+        self.store.list_id(name, edit=True)
+        if any(p["group_name"] for p in self.people) and not ask(
+            self, "重新分组", "将重新分配所有成员的组别，并保留本次分组记录。继续？"
+        ):
+            return
+        key = "people_per_group" if self.group_by.currentIndex() else "group_count"
+        groups = split_groups(self.people, **{key: self.count.value()})
+        assigned = [
+            dict(p, group_name=f"第 {i} 组") for i, g in enumerate(groups, 1) for p in g
+        ]
+        self.store.record_draw(
+            name,
+            mode="随机分组",
+            candidates=self.people,
+            winners=assigned,
+            settings={
+                key: self.count.value(),
+                "display": self.method.currentText(),
+                "groups": [p["group_name"] for p in assigned],
+            },
+        )
+        self.refresh_people()
+        self.stage.show_text(f"已分为 {len(groups)} 组")
+        dialog = Panel(self, "分组结果已保存至当前名单")
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        scroll.setWidget(content)
+        dialog.root.addWidget(scroll)
+        labels = []
+        for i, group in enumerate(groups, 1):
+            label = QLabel("、".join(p["name"] for p in group))
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            label.setVisible(self.method.currentText() != "翻牌")
+            labels.append(label)
+            layout.addLayout(line(button(f"第 {i} 组", label.show), label))
+        dialog.root.addLayout(
+            line(
+                button("全部揭晓", lambda: [label.show() for label in labels]),
+                None,
+                button("完成", dialog.accept),
+            )
+        )
+        dialog.exec()
+
+    def toggle_fullscreen(self):
         if self.isFullScreen():
             self.showNormal()
-            self.fullscreen_button.setText("全屏")
+            self.full.setText("全屏")
         else:
             self.showFullScreen()
-            self.fullscreen_button.setText("退出全屏")
+            self.full.setText("退出全屏")
 
-    def closeEvent(self, event) -> None:
-        self.timer.stop()
+    def closeEvent(self, event):
+        if self.active:
+            event.ignore()
+            self.detail.setText("抽签进行中，请在揭晓后关闭窗口。")
+            return
+        self.save_controls()
+        self.effect.stop()
         self.store.close()
         super().closeEvent(event)
 
 
-def main() -> int:
+def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    QLocale.setDefault(QLocale(QLocale.Chinese, QLocale.China))
+    translator = QTranslator()
+    translator.load("qtbase_zh_CN", QLibraryInfo.path(QLibraryInfo.TranslationsPath))
+    app.installTranslator(translator)
+    for font in Path(__file__).with_name("fonts").glob("*.ttf"):
+        QFontDatabase.addApplicationFont(str(font))
     window = MainWindow()
     window.show()
     return app.exec()

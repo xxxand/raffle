@@ -1,4 +1,4 @@
-from raffle_assistant.app import hash_password, verify_password
+from raffle_assistant.lists import hash_password, verify_password
 
 
 def test_password_hash_is_salted_and_verifiable():

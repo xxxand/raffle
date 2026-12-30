@@ -1,0 +1,137 @@
+import json
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from raffle_assistant import app
+from raffle_assistant.history import History, results
+from raffle_assistant.lists import ImportDialog
+
+
+@pytest.fixture(scope="module")
+def qt():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(qt, tmp_path):
+    w = app.MainWindow(tmp_path)
+    w.show()
+    w.settings["duration"] = 0
+    w.settings["wheel"] = 0
+    w.store.add_people(w.selected_list(), ["张三", "李四", "王五"], group_name="甲")
+    w.store.add_people(w.selected_list(), ["赵六", "张三", "孙七"], group_name="乙")
+    w.refresh_lists()
+    yield w
+    w.close()
+
+
+def test_grouped_records_and_search(window):
+    w = window
+    w.mode.setCurrentText("按组抽签")
+    w.count.setValue(2)
+    w.start_button.click()
+    row = w.store.history()[0]
+    entries = results(row, json.loads(row["settings_json"]))
+    assert [item[2] for item in entries] == ["甲", "甲", "乙", "乙"]
+    assert len({item[0] for item in entries}) == 4
+    w.group_box.setCurrentIndex(1)
+    w.count.setValue(1)
+    w.start_draw()
+    assert sum(p["used"] for p in w.people) == 5
+    h = History(w)
+    assert h.table.rowCount() == 2
+    h.search.setText("乙")
+    assert h.table.rowCount() == 1
+    h.table.selectRow(0)
+    assert "候选名单" in h.detail.toPlainText()
+    h.close()
+
+
+def test_auto_cannot_be_skipped_and_manual_requires_stop(window):
+    w = window
+    w.settings["duration"] = 0.1
+    w.start_draw()
+    w.start_draw()
+    assert w.active and not w.rules.isEnabled() and not w.store.history()
+    assert not w.close()
+    QTest.qWait(170)
+    assert not w.active and len(w.store.history()) == 1
+    w.method.setCurrentText("手动停止")
+    w.start_button.click()
+    QTest.qWait(150)
+    assert w.active and len(w.store.history()) == 1
+    w.start_button.click()
+    assert not w.active and len(w.store.history()) == 2
+
+
+def test_wheel_and_continuous(window):
+    w = window
+    w.method.setCurrentText("转盘")
+    w.start_draw()
+    index = round(-w.stage.angle * len(w.candidates) / 360) % len(w.candidates)
+    assert w.candidates[index]["id"] == w.winners[0]["id"]
+    w.mode.setCurrentText("连续抽签")
+    w.count.setValue(2)
+    assert w.method.currentText() == "自动滚动"
+    w.rounds.setValue(2)
+    w.start_draw()
+    assert w.active and w.pause.isActive()
+    w.pause.start(1)
+    QTest.qWait(80)
+    assert not w.active
+    history = w.store.history()
+    assert len(history) == 3
+    assert [json.loads(r["settings_json"])["round"] for r in history] == [2, 1, 1]
+    assert sum(p["used"] for p in w.people) == 5
+
+
+def test_interactive_piles(window):
+    w = window
+    w.store.add_people(w.selected_list(), [str(i) for i in range(25)])
+    w.refresh_people()
+    w.method.setCurrentText("翻牌")
+
+    def select():
+        w.cards.layout_cards.itemAt(1).widget().click()
+        w.cards.layout_cards.itemAt(0).widget().click()
+        QTimer.singleShot(30, w.cards.accept)
+
+    QTimer.singleShot(0, select)
+    w.start_draw()
+    assert w.winners == [w.cards.deck[18]]
+    assert w.cards.layout_cards.count() == 31
+    assert len(w.store.history()) == 1
+
+
+def test_import_then_lock_draw_and_confirmations(window, monkeypatch):
+    w = window
+    dialog = ImportDialog(w)
+    dialog.text.setPlainText("西,2510张三\n东,2511李四")
+    dialog.layout_mode.setCurrentText("组名在前")
+    dialog.preset.setCurrentText("2510张三 → 张三")
+    dialog.preview()
+    assert dialog.commit.isEnabled()
+    dialog.submit()
+    assert (
+        w.people[-1]["name"] == "李四" and w.people[-1]["imported_value"] == "2511李四"
+    )
+    w.store.set_locked(w.selected_list(), True, "hash")
+    w.start_draw()
+    monkeypatch.setattr(app, "ask", lambda *_: False)
+    w.start_draw(True)
+    w.reset_pool()
+    assert len(w.store.history()) == 1
+    monkeypatch.setattr(app, "ask", lambda *_: True)
+    w.start_draw(True)
+    assert json.loads(w.store.history()[0]["settings_json"])["redraw"]
+    w.reset_pool()
+    assert len(w.store.history()) == 3
+    assert sum(p["used"] for p in w.people) == 0
+    assert sum(p["draw_count"] for p in w.people) == 2

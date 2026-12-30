@@ -29,6 +29,14 @@ DEFAULTS = {
     "image": "",
     "size": 0,
     "fullscreen": False,
+    "roster": "",
+    "mode": "单人抽签",
+    "method": "自动滚动",
+    "repeat": False,
+    "count": 1,
+    "rounds": 3,
+    "group": "",
+    "group_by": "按组数",
 }
 MEDIA = ("image", "music", "effect")
 
@@ -36,7 +44,7 @@ MEDIA = ("image", "music", "effect")
 def settings_from(text):
     data = json.loads(text)
     if not isinstance(data, dict):
-        raise ValueError("无法识别设置。")
+        raise TypeError("无法识别设置。")
     values = DEFAULTS.copy()
     for key, default in DEFAULTS.items():
         val = data.get(key, default)

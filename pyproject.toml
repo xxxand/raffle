@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "chouqian-zhushou"
-version = "0.1.0"
+version = "0.2.0"
 description = "离线桌面抽签助手"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 dependencies = [
   "PySide6>=6.8",
   "openpyxl>=3.1",
-  "python-docx>=1.1",
+  "python-docx>=1.2",
 ]
 
 [project.optional-dependencies]
@@ -24,6 +24,9 @@ raffle-assistant = "raffle_assistant.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+raffle_assistant = ["fonts/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
