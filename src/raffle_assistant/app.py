@@ -176,7 +176,13 @@ class MainWindow(QMainWindow):
         self.start_button.setObjectName("primary")
         self.reset = button("重置候选池", self.reset_pool)
         self.redraw = button("重新抽签", lambda: self.start_draw(True))
-        dock.setLayout(line(None, self.reset, self.start_button, self.redraw, None))
+        self.stop_series = button("本轮后结束", self.end_series)
+        self.stop_series.hide()
+        dock.setLayout(
+            line(
+                None, self.reset, self.start_button, self.redraw, self.stop_series, None
+            )
+        )
         root.addWidget(dock)
         self.setStyleSheet(STYLE)
         self.list_box.currentTextChanged.connect(self.refresh_people)
@@ -386,6 +392,10 @@ class MainWindow(QMainWindow):
 
     def set_busy(self, busy):
         self.active = busy
+        self.ending = False
+        self.stop_series.setVisible(busy and self.total > 1)
+        self.stop_series.setEnabled(True)
+        self.stop_series.setText("本轮后结束")
         for control in [*self.actions, self.rules, self.reset, self.redraw]:
             control.setEnabled(not busy)
         self.start_button.setEnabled(not busy)
@@ -395,6 +405,14 @@ class MainWindow(QMainWindow):
             self.music.stop()
             self.people = self.store.people(self.selected_list())
             self.status()
+
+    def end_series(self):
+        if self.pause.isActive():
+            self.set_busy(False)
+        else:
+            self.ending = True
+            self.stop_series.setEnabled(False)
+            self.stop_series.setText("本轮结束后停止")
 
     @guarded
     def start_draw(self, redraw=False):
@@ -438,6 +456,7 @@ class MainWindow(QMainWindow):
 
     def begin_round(self):
         self.candidates = [p for group in self.groups.values() for p in group]
+        self.stop_series.setText("本轮后结束")
         self.cards = None
         method = self.method.currentText()
         self.start_button.setText("抽签中…")
@@ -447,6 +466,7 @@ class MainWindow(QMainWindow):
         if method == "翻牌":
             self.cards = Cards(self, self.groups, self.n, self.repeat)
             if not self.cards.exec():
+                self.cards.deleteLater()
                 self.set_busy(False)
                 return
             self.winners = self.cards.winners
@@ -532,6 +552,9 @@ class MainWindow(QMainWindow):
             for p in self.winners
         ]
         text = "　·　".join(names)
+        long_result = len(text) > 160
+        if long_result:
+            text = f"本轮抽中 {len(names)} 人"
         if method == "转盘":
             self.stage.angle = self.target
             self.stage.text = text
@@ -540,7 +563,21 @@ class MainWindow(QMainWindow):
             self.stage.show_text(text)
         if self.cards:
             self.cards.reveal(self.settings["all_cards"])
-        if self.turn < self.total:
+            self.cards.deleteLater()
+        if long_result:
+            dialog = Panel(self, "本轮抽签结果")
+            area = QScrollArea()
+            area.setWidgetResizable(True)
+            label = QLabel("\n".join(names))
+            label.setTextFormat(Qt.PlainText)
+            label.setAlignment(Qt.AlignCenter)
+            label.setWordWrap(True)
+            label.setStyleSheet("font-size:24px")
+            area.setWidget(label)
+            dialog.root.addWidget(area)
+            dialog.root.addWidget(button("完成", dialog.accept))
+            dialog.exec()
+        if self.turn < self.total and not self.ending:
             if not self.repeat:
                 used = {p["id"] for p in self.winners}
                 self.groups = {
@@ -549,11 +586,12 @@ class MainWindow(QMainWindow):
                 }
             self.turn += 1
             self.start_button.setText("下一轮…")
+            self.stop_series.setText("结束连续抽签")
             self.pause.start(1100)
         else:
             self.set_busy(False)
             if self.total > 1:
-                self.detail.setText(f"已完成 {self.total} 轮，可在历史中查看每轮结果")
+                self.detail.setText(f"已完成 {self.turn} 轮，可在历史中查看每轮结果")
 
     def make_groups(self):
         name = self.selected_list()

@@ -78,7 +78,10 @@ class Stage(QWidget):
         for i, person in enumerate(people):
             painter.save()
             painter.rotate(i * step)
-            painter.setBrush(QColor(colors[i % 4]))
+            color = colors[i % 4]
+            if i and i == len(people) - 1 and i % 4 == 0:
+                color = "#f5b7af"
+            painter.setBrush(QColor(color))
             painter.drawPie(
                 -579,
                 -579,
@@ -93,11 +96,11 @@ class Stage(QWidget):
                 painter.drawText(
                     110,
                     -55,
-                    440,
+                    370,
                     110,
                     Qt.AlignRight | Qt.AlignVCenter,
                     painter.fontMetrics().elidedText(
-                        person["name"], Qt.ElideRight, 432
+                        person["name"], Qt.ElideRight, 365
                     ),
                 )
             painter.restore()
@@ -144,9 +147,9 @@ class Stage(QWidget):
             p.drawPolygon(
                 QPolygonF(
                     [
-                        QPointF(-size * 0.045, y),
-                        QPointF(size * 0.045, y),
-                        QPointF(0, y + size * 0.105),
+                        QPointF(-size * 0.035, y),
+                        QPointF(size * 0.035, y),
+                        QPointF(0, y + size * 0.073),
                     ]
                 )
             )

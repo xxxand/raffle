@@ -46,9 +46,6 @@ class History(Panel):
             line(self.roster, self.mode, self.start, "至", self.end, self.search)
         )
         self.table = Table(["时间", "名单", "模式", "轮次", "结果"])
-        self.table.horizontalHeader().setSectionResizeMode(
-            4, self.table.horizontalHeader().ResizeMode.Stretch
-        )
         self.root.addWidget(self.table)
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
@@ -87,7 +84,11 @@ class History(Panel):
             if self.mode.currentIndex() and self.mode.currentText() != row["mode"]:
                 continue
             stamp = row["created_at"].replace("T", " ")
-            if not self.start.text() <= stamp[:10] <= self.end.text():
+            if (
+                not self.start.date()
+                <= QDate.fromString(stamp[:10], "yyyy-MM-dd")
+                <= self.end.date()
+            ):
                 continue
             options = json.loads(row["settings_json"])
             entries = results(row, options)

@@ -223,6 +223,7 @@ class Lists(Panel):
             line(
                 self.box,
                 button("新建", self.create),
+                button("复制", self.duplicate),
                 button("改名", self.rename),
                 self.lock,
                 button("删除名单", self.remove_list),
@@ -276,6 +277,20 @@ class Lists(Panel):
     def create(self):
         if name := new_name(self, self.store):
             self.store.ensure_list(name)
+            self.reload(name)
+
+    @guarded
+    def duplicate(self):
+        if name := new_name(self, self.store):
+            self.store.ensure_list(name)
+            if self.rows:
+                self.store.import_rows(
+                    name,
+                    [
+                        (p["group_name"], p["name"], p["imported_value"])
+                        for p in self.rows
+                    ],
+                )
             self.reload(name)
 
     @guarded
@@ -341,7 +356,7 @@ class Lists(Panel):
         password, ok = QInputDialog.getText(
             self,
             "解锁名单" if digest else "锁定名单",
-            "请输入密码。忘记密码可导出后导入新名单。"
+            "请输入密码。忘记密码可复制为新名单，原名单仍保持锁定。"
             if digest
             else "设置密码。锁定后仍允许抽签和导出。",
             QLineEdit.Password,

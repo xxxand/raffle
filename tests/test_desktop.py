@@ -110,6 +110,35 @@ def test_interactive_piles(window):
     assert len(w.store.history()) == 1
 
 
+def test_series_stop_finishes_current_round(window):
+    w = window
+    w.mode.setCurrentText("连续抽签")
+    w.settings["duration"] = 0.08
+    w.start_draw()
+    w.stop_series.click()
+    assert not w.store.history() and w.active
+    QTest.qWait(170)
+    assert not w.active and len(w.store.history()) == 1
+
+
+def test_large_result_and_random_groups(window, monkeypatch):
+    w = window
+    w.store.add_people(w.selected_list(), [f"成员{n}" for n in range(100)])
+    w.refresh_people()
+    w.mode.setCurrentText("多人抽签")
+    w.count.setValue(80)
+    QTimer.singleShot(20, lambda: QApplication.activeModalWidget().accept())
+    w.start_draw()
+    assert len(json.loads(w.store.history()[0]["winners_json"])) == 80
+    w.mode.setCurrentText("随机分组")
+    w.count.setValue(3)
+    monkeypatch.setattr(app, "ask", lambda *_: True)
+    QTimer.singleShot(20, lambda: QApplication.activeModalWidget().accept())
+    w.start_draw()
+    assert w.group_box.count() == 4
+    assert sum(p["draw_count"] for p in w.people) == 80
+
+
 def test_import_then_lock_draw_and_confirmations(window, monkeypatch):
     w = window
     dialog = ImportDialog(w)
