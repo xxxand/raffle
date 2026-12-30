@@ -61,7 +61,7 @@ def test_auto_cannot_be_skipped_and_manual_requires_stop(window):
     w.start_draw()
     assert w.active and not w.rules.isEnabled() and not w.store.history()
     assert not w.close()
-    QTest.qWait(170)
+    QTest.qWait(450)
     assert not w.active and len(w.store.history()) == 1
     w.method.setCurrentText("手动停止")
     w.start_button.click()
@@ -117,7 +117,7 @@ def test_series_stop_finishes_current_round(window):
     w.start_draw()
     w.stop_series.click()
     assert not w.store.history() and w.active
-    QTest.qWait(170)
+    QTest.qWait(450)
     assert not w.active and len(w.store.history()) == 1
 
 

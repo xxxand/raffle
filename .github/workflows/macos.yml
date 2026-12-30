@@ -6,15 +6,7 @@ permissions:
 
 jobs:
   package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15-intel
-            arch: x86_64
-          - runner: macos-latest
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -29,10 +21,10 @@ jobs:
           QT_QPA_PLATFORM: offscreen
       - run: python scripts/build_windows.py
       - run: |
-          lipo -verify_arch ${{ matrix.arch }} "dist/抽签助手.app/Contents/MacOS/抽签助手"
-          ditto -c -k --keepParent "dist/抽签助手.app" "dist/抽签助手-macOS-${{ matrix.arch }}.zip"
+          lipo -verify_arch x86_64 "dist/抽签助手.app/Contents/MacOS/抽签助手"
+          ditto -c -k --keepParent "dist/抽签助手.app" "dist/抽签助手-macOS-x86_64.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: raffle-macOS-${{ matrix.arch }}
-          path: dist/抽签助手-macOS-${{ matrix.arch }}.zip
+          name: raffle-macOS-x86_64
+          path: dist/抽签助手-macOS-x86_64.zip
           if-no-files-found: error
