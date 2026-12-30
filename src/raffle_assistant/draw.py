@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import secrets
 from dataclasses import dataclass
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
 
 
 class DrawError(ValueError):
@@ -11,17 +14,17 @@ class DrawError(ValueError):
 
 
 @dataclass(frozen=True)
-class DrawResult:
-    winners: tuple[str, ...]
-    remaining: tuple[str, ...]
+class DrawResult(Generic[T]):
+    winners: tuple[T, ...]
+    remaining: tuple[T, ...]
 
 
 def draw(
-    candidates: list[str] | tuple[str, ...],
+    candidates: list[T] | tuple[T, ...],
     count: int = 1,
     *,
     allow_repeat: bool = False,
-) -> DrawResult:
+) -> DrawResult[T]:
     """使用系统安全随机源抽取；重复模式按轮次有放回抽取。"""
     population = tuple(candidates)
     if not population:
@@ -36,7 +39,7 @@ def draw(
         return DrawResult(winners, population)
 
     remaining = list(population)
-    winners: list[str] = []
+    winners: list[T] = []
     for _ in range(count):
         index = secrets.randbelow(len(remaining))
         winners.append(remaining.pop(index))
@@ -44,12 +47,12 @@ def draw(
 
 
 def split_groups(
-    candidates: list[str] | tuple[str, ...],
+    candidates: list[T] | tuple[T, ...],
     *,
     group_count: int | None = None,
     people_per_group: int | None = None,
-) -> tuple[tuple[str, ...], ...]:
-    """随机分组，按输入顺序均匀分配；最后一组最多多一人。"""
+) -> tuple[tuple[T, ...], ...]:
+    """按组数均分，或按固定人数分组，余数进入最后一组。"""
     people = list(candidates)
     if not people:
         raise DrawError("名单为空，请先导入名单。")
@@ -63,12 +66,38 @@ def split_groups(
         assert people_per_group is not None
         if people_per_group < 1:
             raise DrawError("每组人数必须大于 0。")
-        group_total = (len(people) + people_per_group - 1) // people_per_group
 
     for i in range(len(people) - 1, 0, -1):
         j = secrets.randbelow(i + 1)
         people[i], people[j] = people[j], people[i]
-    groups: list[list[str]] = [[] for _ in range(group_total)]
+    if people_per_group:
+        return tuple(
+            tuple(people[i : i + people_per_group])
+            for i in range(0, len(people), people_per_group)
+        )
+    groups: list[list[T]] = [[] for _ in range(group_total)]
     for index, person in enumerate(people):
         groups[index % group_total].append(person)
     return tuple(tuple(group) for group in groups)
+
+
+def pools(people, *, repeat=False, grouped=False, group=None, count=1, rounds=1):
+    """返回每个目标组的可抽条目，提前检查所有轮次。"""
+    result = {}
+    for person in people:
+        key = person["group_name"] if grouped else ""
+        if grouped and not key:
+            raise DrawError("请先为每个人设置组名，可使用分组导入或随机分组。")
+        if group and key != group:
+            continue
+        entries = result.setdefault(key, [])
+        if repeat or not person["used"]:
+            entries.append(person)
+    if not result:
+        raise DrawError("请先导入名单。")
+    for key, entries in result.items():
+        if not repeat and len(entries) < count * rounds:
+            raise DrawError(
+                f"{key or '当前名单'}只剩 {len(entries)} 人，请减少人数、轮数或重置候选池。"
+            )
+    return result
