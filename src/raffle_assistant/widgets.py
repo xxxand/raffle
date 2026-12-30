@@ -1,0 +1,146 @@
+"""对话框的中文控件与文件操作。"""
+
+import csv
+import re
+import sqlite3
+from functools import wraps
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
+from .files import export
+
+
+def guarded(func):
+    @wraps(func)
+    def call(self, *args):
+        try:
+            return func(self, *args)
+        except (
+            ValueError,
+            OSError,
+            KeyError,
+            TypeError,
+            sqlite3.Error,
+            re.error,
+            BadZipFile,
+            csv.Error,
+            ParseError,
+            RuntimeError,
+        ) as exc:
+            QMessageBox.warning(self, "操作未完成", str(exc))
+
+    return call
+
+
+def ask(parent, title, body):
+    box = QMessageBox(QMessageBox.Icon.Question, title, "", parent=parent)
+    box.setTextFormat(Qt.PlainText)
+    box.setText(body)
+    yes = box.addButton("确认", QMessageBox.AcceptRole)
+    box.setDefaultButton(box.addButton("取消", QMessageBox.RejectRole))
+    box.exec()
+    return box.clickedButton() == yes
+
+
+def button(text, callback):
+    b = QPushButton(text)
+    b.setAutoDefault(False)
+    b.clicked.connect(lambda: callback())
+    return b
+
+
+def combo(items):
+    c = QComboBox()
+    c.addItems(items)
+    c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    c.setMinimumContentsLength(5)
+    return c
+
+
+def number(value=1, minimum=1, maximum=9999):
+    field = QSpinBox()
+    field.setRange(minimum, maximum)
+    field.setValue(value)
+    return field
+
+
+def line(*widgets):
+    layout = QHBoxLayout()
+    for widget in widgets:
+        if widget is None:
+            layout.addStretch()
+        else:
+            layout.addWidget(QLabel(widget) if isinstance(widget, str) else widget)
+    return layout
+
+
+class Panel(QDialog):
+    def __init__(self, parent, title):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.root = QVBoxLayout(self)
+        self.root.setSpacing(12)
+        self.root.setContentsMargins(20, 18, 20, 18)
+        screen = parent.screen().availableGeometry()
+        self.resize(min(820, screen.width() - 40), min(580, screen.height() - 80))
+
+    def footer(self, label="确定", callback=None):
+        self.root.addLayout(
+            line(
+                None,
+                button("取消", self.reject),
+                button(label, callback or self.accept),
+            )
+        )
+
+
+class Table(QTableWidget):
+    def __init__(self, headers):
+        super().__init__(0, len(headers))
+        self.headers = headers
+        self.setHorizontalHeaderLabels(headers)
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setAlternatingRowColors(True)
+
+    def fill(self, rows):
+        self.clearSelection()
+        self.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            for j, value in enumerate(row):
+                item = QTableWidgetItem(str(value))
+                item.setToolTip(str(value))
+                self.setItem(i, j, item)
+
+    def indices(self):
+        return sorted(index.row() for index in self.selectionModel().selectedRows())
+
+
+def export_dialog(parent, title, headers, rows):
+    if not rows:
+        raise ValueError("没有可导出的数据。")
+    filters = "Excel (*.xlsx);;CSV (*.csv);;文本 (*.txt);;Word (*.docx);;JSON (*.json)"
+    path, selected = QFileDialog.getSaveFileName(parent, title, title, filters)
+    if path:
+        if not path.lower().endswith((".csv", ".txt", ".xlsx", ".json", ".docx")):
+            path += selected.split("*")[1][:-1]
+        export(path, headers, rows)
+        QMessageBox.information(parent, "导出完成", f"共导出 {len(rows)} 行。")
