@@ -46,6 +46,22 @@ def data_directory() -> Path:
     return Path(base) if base else Path.home() / ".chouqian-zhushou"
 
 
+def hash_password(password: str, salt: bytes | None = None) -> str:
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310_000)
+    return f"{salt.hex()}:{digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        salt_hex, digest_hex = stored.split(":", 1)
+        salt = bytes.fromhex(salt_hex)
+    except (ValueError, AttributeError):
+        return False
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310_000)
+    return secrets.compare_digest(digest.hex(), digest_hex)
+
+
 class ImportDialog(QDialog):
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -486,7 +502,7 @@ class MainWindow(QMainWindow):
         digest = self.store.password_hash(name)
         if digest:
             password, ok = QInputDialog.getText(self, "解锁名单", "输入名单密码：", QLineEdit.EchoMode.Password)
-            if ok and hashlib.sha256(password.encode()).hexdigest() == digest:
+            if ok and verify_password(password, digest):
                 self.store.set_locked(name, False)
                 QMessageBox.information(self, "名单已解锁", "现在可以编辑名单。")
             elif ok:
@@ -494,7 +510,7 @@ class MainWindow(QMainWindow):
         else:
             password, ok = QInputDialog.getText(self, "锁定名单", "设置名单密码：", QLineEdit.EchoMode.Password)
             if ok and password:
-                self.store.set_locked(name, True, hashlib.sha256(password.encode()).hexdigest())
+                self.store.set_locked(name, True, hash_password(password))
                 QMessageBox.information(self, "名单已锁定", "请妥善保管密码；遗忘后需从备份恢复或删除名单数据。")
 
     def update_title(self) -> None:
