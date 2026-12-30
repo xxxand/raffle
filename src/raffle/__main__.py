@@ -1,3 +1,3 @@
-from raffle.app import main
+from raffle.cli import main
 
-main()
+raise SystemExit(main())

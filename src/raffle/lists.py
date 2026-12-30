@@ -1,7 +1,5 @@
 """导入预览、名单维护及回收站。"""
 
-import hashlib
-import secrets
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -16,21 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from .importers import PRESET_PATTERNS, parse_rows, read_source
+from .service import hash_password, verify_password
 from .widgets import Panel, Table, ask, button, combo, export_dialog, guarded, line
-
-
-def hash_password(password, salt=None):
-    salt = salt or secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310_000)
-    return f"{salt.hex()}:{digest.hex()}"
-
-
-def verify_password(password, stored):
-    try:
-        salt = bytes.fromhex(stored.split(":")[0])
-        return secrets.compare_digest(hash_password(password, salt), stored)
-    except (ValueError, TypeError):
-        return False
 
 
 class ImportDialog(Panel):

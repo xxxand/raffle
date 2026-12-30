@@ -6,14 +6,8 @@ from collections import Counter
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QDateEdit, QLabel, QLineEdit, QPlainTextEdit
 
+from .service import history_table, results
 from .widgets import Panel, Table, ask, button, combo, export_dialog, guarded, line
-
-
-def results(row, settings):
-    names = json.loads(row["winners_json"])
-    groups = settings.get("groups", [""] * len(names))
-    ids = settings.get("winner_ids", [""] * len(names))
-    return list(zip(ids, names, groups, strict=True))
 
 
 class History(Panel):
@@ -124,31 +118,7 @@ class History(Panel):
 
     @guarded
     def export(self, winners):
-        rows = []
-        for row, opt, entries in reversed(self.selected()):
-            base = [
-                row["created_at"],
-                opt.get("list", row["list_name"]),
-                row["mode"],
-                opt.get("round", 1),
-            ]
-            if winners:
-                if row["mode"] != "随机分组":
-                    rows.extend(
-                        [*base, group, pid, name] for pid, name, group in entries
-                    )
-            else:
-                rows.append(
-                    [
-                        *base,
-                        row["winners_json"],
-                        row["candidates_json"],
-                        row["settings_json"],
-                    ]
-                )
-        headers = ["时间", "名单", "模式", "轮次"] + (
-            ["组名", "编号", "姓名"] if winners else ["结果", "候选名单", "完整日志"]
-        )
+        headers, rows = history_table(self.selected(), winners)
         export_dialog(self, "中奖名单" if winners else "抽签日志", headers, rows)
 
     def stats(self):

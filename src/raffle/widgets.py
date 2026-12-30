@@ -1,27 +1,32 @@
 """对话框的中文控件与文件操作。"""
 
 import csv
+import os
 import re
 import sqlite3
+import sys
 from functools import wraps
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QListView,
     QMessageBox,
     QPushButton,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from .files import export
@@ -66,8 +71,114 @@ def button(text, callback):
     return b
 
 
+class WslComboBox(QComboBox):
+    """在所属窗口内展开列表，避免 WSLg 在菜单关闭后保留原生弹窗。"""
+
+    def __init__(self):
+        super().__init__()
+        self._view = view = QListView(self)
+        view.hide()
+        view.setModel(self.model())
+        view.setUniformItemSizes(True)
+        view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        view.setMouseTracking(True)
+        view.entered.connect(view.setCurrentIndex)
+        view.pressed.connect(self.choose)
+        view.setStyleSheet("""
+            QListView {background:white; color:#16194d; border:1px solid #cfd3e3;
+                selection-background-color:#e2e6ff; selection-color:#16194d; outline:0}
+            QListView::item {min-height:32px; padding:0 6px}
+        """)
+
+    def view(self):
+        return self._view
+
+    def choose(self, index):
+        if index.isValid() and index.flags() & Qt.ItemIsEnabled:
+            self.hidePopup()
+            self.setCurrentIndex(index.row())
+            self.activated.emit(index.row())
+            self.textActivated.emit(self.currentText())
+
+    def showPopup(self):
+        view = self._view
+        rows = sum(not view.isRowHidden(i) for i in range(self.count()))
+        if not rows:
+            return
+        window = self.window()
+        view.setParent(window)
+        view.setFont(self.font())
+        pos = self.mapTo(window, QPoint())
+        below = window.height() - pos.y() - self.height()
+        height = min(view.sizeHintForRow(0) * min(rows, 10) + 2, max(pos.y(), below))
+        width = min(window.width(), max(self.width(), view.sizeHintForColumn(0) + 24))
+        x = max(0, min(pos.x(), window.width() - width))
+        y = pos.y() + self.height() if height <= below else pos.y() - height
+        view.setGeometry(x, y, width, height)
+        view.show()
+        view.raise_()
+        view.setFocus()
+        view.setCurrentIndex(self.model().index(self.currentIndex(), 0))
+        view.scrollTo(view.currentIndex())
+        QApplication.instance().installEventFilter(self)
+
+    def hidePopup(self):
+        QApplication.instance().removeEventFilter(self)
+        if self._view.hasFocus():
+            self.setFocus()
+        self._view.hide()
+        super().hidePopup()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            if self._view.isVisible():
+                self.hidePopup()
+            else:
+                self.showPopup()
+        else:
+            super().mousePressEvent(event)
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        view = self._view
+        if (
+            obj is view
+            and kind in (QEvent.ShortcutOverride, QEvent.KeyPress)
+            and event.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter)
+        ):
+            event.accept()
+            if kind == QEvent.KeyPress:
+                if event.key() == Qt.Key_Escape:
+                    self.hidePopup()
+                else:
+                    self.choose(view.currentIndex())
+            return True
+        # 平台先把点击发给 QWindow，等事件到达实际控件再判断是否点在列表外。
+        if isinstance(obj, QWidget) and kind in (
+            QEvent.MouseButtonPress,
+            QEvent.TouchBegin,
+            QEvent.Wheel,
+        ):
+            if obj not in (self, view) and not view.isAncestorOf(obj):
+                self.hidePopup()
+        elif (
+            (kind in (QEvent.WindowDeactivate, QEvent.Resize) and obj is self.window())
+            or (kind in (QEvent.Hide, QEvent.Move) and obj is self)
+            or (
+                kind == QEvent.FocusOut
+                and obj is view
+                and event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+            )
+        ):
+            self.hidePopup()
+        return False
+
+
 def combo(items):
-    c = QComboBox()
+    wsl = sys.platform == "linux" and (
+        os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP")
+    )
+    c = WslComboBox() if wsl else QComboBox()
     c.addItems(items)
     c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
     c.setMinimumContentsLength(5)

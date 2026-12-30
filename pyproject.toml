@@ -14,13 +14,15 @@ dependencies = [
   "PySide6>=6.8",
   "openpyxl>=3.1",
   "python-docx>=1.2",
+  "rich>=13",
+  "prompt-toolkit>=3.0.43",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.9", "pyinstaller>=6.11"]
 
 [project.scripts]
-raffle = "raffle.app:main"
+raffle = "raffle.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

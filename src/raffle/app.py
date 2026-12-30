@@ -10,7 +10,6 @@ from time import monotonic
 from PySide6.QtCore import (
     QLocale,
     QLibraryInfo,
-    QStandardPaths,
     Qt,
     QTimer,
     QTranslator,
@@ -30,17 +29,25 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .draw import draw, pools, split_groups
-from .files import DEFAULTS, backup, restore, save_settings, settings_from
+from .draw import pools
+from .files import backup, restore, save_settings
 from .history import History
 from .lists import ImportDialog, Lists
+from .service import (
+    APP_NAME,
+    assign_groups,
+    current_list,
+    data_directory,
+    load_settings,
+    pick,
+    record_round,
+)
 from .settings import Settings
 from .stage import Background, Cards, Stage
 from .storage import Store
 from .widgets import Panel, ask, button, combo, guarded, line, number
 
 
-APP_NAME = "抽签助手"
 STYLE = """
 QWidget#top, QWidget#dock, QWidget#rules, QWidget#scroll {background:transparent;border:0}
 QWidget#top QPushButton, QWidget#dock QPushButton, QWidget#rules QComboBox,
@@ -71,23 +78,13 @@ QLabel#detail {font-size:15px;color:#e3e6ff;padding:4px}
 """
 
 
-def data_directory():
-    path = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
-    return Path(path) if path else Path.home() / ".raffle"
-
-
 class MainWindow(QMainWindow):
     def __init__(self, folder=None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.data_dir = Path(folder) if folder else data_directory()
         self.store = Store(self.data_dir / "raffle.db")
-        try:
-            self.settings = settings_from(
-                (self.data_dir / "settings.json").read_text(encoding="utf8")
-            )
-        except (OSError, ValueError, TypeError):
-            self.settings = DEFAULTS.copy()
+        self.settings = load_settings(self.data_dir)
         self.active = False
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
@@ -258,14 +255,8 @@ class MainWindow(QMainWindow):
         return self.list_box.currentText()
 
     def refresh_lists(self, name=""):
-        selected = name or self.selected_list()
+        selected = current_list(self.store, name or self.selected_list())
         names = self.store.list_names()
-        if not names:
-            fallback = "默认名单"
-            while fallback in self.store.list_names(include_deleted=True):
-                fallback += "（新）"
-            self.store.ensure_list(fallback)
-            names = [fallback]
         self.list_box.blockSignals(True)
         self.list_box.clear()
         self.list_box.addItems(names)
@@ -476,11 +467,7 @@ class MainWindow(QMainWindow):
                 return
             self.winners = self.cards.winners
         else:
-            self.winners = [
-                p
-                for group in self.groups.values()
-                for p in draw(group, self.n, allow_repeat=self.repeat).winners
-            ]
+            self.winners = pick(self.groups, self.n, self.repeat)
         self.duration = self.settings["wheel" if method == "转盘" else "duration"]
         self.started = monotonic()
         self.next_change = self.started
@@ -535,15 +522,15 @@ class MainWindow(QMainWindow):
             "display": method,
             "redraw": self.again,
             "group": self.group,
-            "groups": [p["group_name"] or "" for p in self.winners],
         }
         try:
-            self.store.record_draw(
+            record_round(
+                self.store,
                 self.selected_list(),
                 mode=mode,
-                settings=opts,
                 candidates=self.candidates,
                 winners=self.winners,
+                **opts,
             )
         except (ValueError, sqlite3.Error) as exc:
             self.set_busy(False)
@@ -606,20 +593,15 @@ class MainWindow(QMainWindow):
         ):
             return
         key = "people_per_group" if self.group_by.currentIndex() else "group_count"
-        groups = split_groups(self.people, **{key: self.count.value()})
-        assigned = [
-            dict(p, group_name=f"第 {i} 组") for i, g in enumerate(groups, 1) for p in g
-        ]
-        self.store.record_draw(
+        groups, assigned = assign_groups(self.people, key, self.count.value())
+        record_round(
+            self.store,
             name,
             mode="随机分组",
             candidates=self.people,
             winners=assigned,
-            settings={
-                key: self.count.value(),
-                "display": self.method.currentText(),
-                "groups": [p["group_name"] for p in assigned],
-            },
+            display=self.method.currentText(),
+            **{key: self.count.value()},
         )
         self.refresh_people()
         self.stage.show_text(f"已分为 {len(groups)} 组")

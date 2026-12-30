@@ -1,15 +1,16 @@
 import json
 import os
+import sys
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from raffle import app
+from raffle import app, cli
 from raffle.history import History, results
 from raffle.lists import ImportDialog
 
@@ -47,6 +48,90 @@ def test_mode_popup_contrast(window):
         ]
         assert min(levels) < 100 and max(levels) > 200
     menu.hidePopup()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="WSLg 使用 Linux 版 Qt")
+def test_wslg_dropdown(qt, tmp_path, monkeypatch):
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    w = app.MainWindow(tmp_path)
+    w.show()
+    try:
+        assert QTest.qWaitForWindowExposed(w)
+        menu = w.mode
+        QTest.mouseClick(menu, Qt.LeftButton)
+        view = menu.view()
+        assert view.isVisible() and view.window() is w
+        assert w.rect().contains(view.geometry())
+        assert QApplication.activePopupWidget() is None
+        # 让点击先经过平台窗口，检查列表内部点击不会被当作外部点击。
+        point = view.visualRect(menu.model().index(1, 0)).center()
+        QTest.mouseClick(
+            w.windowHandle(), Qt.LeftButton, pos=view.viewport().mapTo(w, point)
+        )
+        assert menu.currentText() == "多人抽签"
+        assert not view.isVisible()
+
+        qt.processEvents()
+        QTest.mouseClick(menu, Qt.LeftButton)
+        area = view.geometry()
+        QTest.mouseClick(menu, Qt.LeftButton)
+        assert not view.isVisible()
+        before = w.grab(area).toImage()
+        menu.showPopup()
+        assert w.grab(area).toImage() != before
+        QTest.keyClick(view, Qt.Key_Escape)
+        assert not view.isVisible()
+        assert w.grab(area).toImage() == before
+        menu.showPopup()
+        QTest.keyClick(view, Qt.Key_Tab)
+        assert not view.isVisible()
+        menu.showPopup()
+        QTest.mouseClick(w.stage, Qt.LeftButton)
+        assert not view.isVisible()
+
+        w.method.showPopup()
+        methods = w.method.view()
+        assert methods.isRowHidden(w.method.findText("转盘"))
+        QTest.keyClick(methods, Qt.Key_Down)
+        QTest.keyClick(methods, Qt.Key_Return)
+        assert w.method.currentText() == "手动停止"
+        assert not methods.isVisible()
+
+        dialog = ImportDialog(w)
+        dialog.show()
+        assert QTest.qWaitForWindowExposed(dialog)
+        dialog.source.showPopup()
+        assert dialog.source.view().window() is dialog
+        QTest.keyClick(dialog.source.view(), Qt.Key_Escape)
+        assert dialog.isVisible() and not dialog.source.view().isVisible()
+        dialog.close()
+    finally:
+        w.close()
+
+
+def test_cli_and_desktop_share_rounds(qt, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RAFFLE_DATA_DIR", str(tmp_path))
+    assert cli.main(["list", "create", "二班"]) == 0
+    assert cli.main(["list", "add", "同名", "同名"]) == 0
+    assert cli.main(["config", "set", "duration", "0"]) == 0
+    capsys.readouterr()
+    assert cli.main(["draw", "-l", "二班", "--json"]) == 0
+    first = json.loads(capsys.readouterr().out)["winners"][0]
+    w = app.MainWindow()
+    try:
+        assert w.selected_list() == "二班" and w.settings["duration"] == 0
+        assert [p["id"] for p in w.people if p["used"]] == [first["id"]]
+        w.start_draw()
+        assert w.winners[0]["id"] != first["id"]
+        history = History(w)
+        assert history.table.rowCount() == 2
+        history.close()
+    finally:
+        w.close()
+    capsys.readouterr()
+    assert cli.main(["history", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert [r["winners"][0]["id"] for r in rows] == [w.winners[0]["id"], first["id"]]
 
 
 def test_grouped_records_and_search(window):
