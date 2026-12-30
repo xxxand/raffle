@@ -21,6 +21,32 @@ import json
 class Settings(Panel):
     def __init__(self, parent):
         super().__init__(parent, "设置")
+        self.resize(
+            min(980, parent.screen().availableGeometry().width() - 32),
+            min(760, parent.screen().availableGeometry().height() - 64),
+        )
+        self.setStyleSheet("""
+            QDialog { background:#101344; color:#f4f4ff; }
+            QTabWidget::pane { border:1px solid #34396f; border-radius:10px; top:-1px; }
+            QTabBar::tab {
+                background:#181b50; color:#c8cbed; padding:13px 24px;
+                margin:0 3px; border-top-left-radius:8px; border-top-right-radius:8px;
+                font-size:16px; min-width:112px;
+            }
+            QTabBar::tab:selected { background:#272c70; color:white; }
+            QLineEdit, QDoubleSpinBox, QSpinBox {
+                background:#222654; color:white; border:1px solid #474d83;
+                border-radius:7px; padding:9px 12px; min-height:27px; font-size:16px;
+            }
+            QCheckBox { color:#f4f4ff; font-size:16px; spacing:10px; padding:7px; }
+            QCheckBox::indicator { width:20px; height:20px; }
+            QLabel { font-size:16px; color:#eef0ff; }
+            QPushButton {
+                background:#272c70; color:white; border:1px solid #484e8a;
+                border-radius:8px; padding:11px 17px; font-size:15px;
+            }
+            QPushButton:hover { background:#353a82; }
+        """)
         self.values = parent.settings.copy()
         self.fields = {}
         self.paths = {}
@@ -29,7 +55,9 @@ class Settings(Panel):
         for title in ("显示与抽签", "图片和声音", "数据与备份"):
             page = QWidget()
             form = QFormLayout(page)
-            form.setVerticalSpacing(14)
+            form.setVerticalSpacing(20)
+            form.setHorizontalSpacing(22)
+            form.setContentsMargins(28, 24, 28, 26)
             tabs.addTab(page, title)
             if title == "显示与抽签":
                 self.title = QLineEdit(self.values["title"])
@@ -96,6 +124,7 @@ class Settings(Panel):
                     "\n名单锁仅限制程序内的编辑，数据文件未加密。"
                 )
                 note.setWordWrap(True)
+                note.setMinimumHeight(145)
                 form.addRow(note)
         self.footer("保存", self.submit)
 

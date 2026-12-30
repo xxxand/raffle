@@ -95,6 +95,25 @@ class Panel(QDialog):
     def __init__(self, parent, title):
         super().__init__(parent)
         self.setWindowTitle(title)
+        self.setStyleSheet("""
+            QDialog {background:#f5f6fb;color:#202443}
+            QLabel {color:#252a49;font-size:14px}
+            QLineEdit,QComboBox,QSpinBox,QDateEdit,QPlainTextEdit {
+                background:white;color:#1f2342;border:1px solid #cfd3e3;
+                border-radius:6px;padding:7px 9px;font-size:14px
+            }
+            QPushButton {
+                background:#e8eafa;color:#20244d;border:0;border-radius:7px;
+                padding:9px 14px;font-size:14px
+            }
+            QPushButton:hover {background:#d9def7}
+            QTableWidget {background:white;color:#202443;gridline-color:#e1e4ef;
+                alternate-background-color:#f5f6fb;font-size:14px}
+            QHeaderView::section {background:#e8eafa;color:#24294e;padding:8px;
+                border:0;font-size:14px;font-weight:600}
+            QScrollBar:vertical {background:#eceef6;width:12px;border-radius:6px}
+            QScrollBar::handle:vertical {background:#b7bdd8;border-radius:6px;min-height:28px}
+        """)
         self.root = QVBoxLayout(self)
         self.root.setSpacing(12)
         self.root.setContentsMargins(20, 18, 20, 18)

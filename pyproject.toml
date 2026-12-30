@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "chouqian-zhushou"
+name = "raffle"
 version = "0.2.0"
 description = "离线桌面抽签助手"
 readme = "README.md"
@@ -20,13 +20,13 @@ dependencies = [
 dev = ["pytest>=8", "ruff>=0.9", "pyinstaller>=6.11"]
 
 [project.scripts]
-raffle-assistant = "raffle_assistant.app:main"
+raffle = "raffle.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-raffle_assistant = ["fonts/*"]
+raffle = ["fonts/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

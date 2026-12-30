@@ -9,9 +9,9 @@ from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from raffle_assistant import app
-from raffle_assistant.history import History, results
-from raffle_assistant.lists import ImportDialog
+from raffle import app
+from raffle.history import History, results
+from raffle.lists import ImportDialog
 
 
 @pytest.fixture(scope="module")

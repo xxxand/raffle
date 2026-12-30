@@ -3,8 +3,8 @@ import zipfile
 
 import pytest
 
-from raffle_assistant.files import DEFAULTS, backup, restore, export, add_asset
-from raffle_assistant.storage import Store
+from raffle.files import DEFAULTS, backup, restore, export, add_asset
+from raffle.storage import Store
 
 
 def test_migration_with_asset(tmp_path):

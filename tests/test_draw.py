@@ -1,6 +1,6 @@
 import pytest
 
-from raffle_assistant.draw import DrawError, draw, split_groups
+from raffle.draw import DrawError, draw, split_groups
 
 
 def test_draw_without_replacement_has_unique_winners_and_remaining():

@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from raffle_assistant.draw import pools, split_groups
-from raffle_assistant.storage import Store
+from raffle.draw import pools, split_groups
+from raffle.storage import Store
 
 
 def test_same_name_and_rollback(tmp_path):

@@ -68,7 +68,7 @@ QLabel#detail {font-size:15px;color:#e3e6ff;padding:4px}
 
 def data_directory():
     path = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
-    return Path(path) if path else Path.home() / ".chouqian-zhushou"
+    return Path(path) if path else Path.home() / ".raffle"
 
 
 class MainWindow(QMainWindow):

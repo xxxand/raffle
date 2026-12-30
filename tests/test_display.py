@@ -7,7 +7,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from raffle_assistant.app import MainWindow
+from raffle.app import MainWindow
+from raffle.settings import Settings
+from raffle.stage import serif
 
 
 @pytest.mark.skipif(
@@ -24,6 +26,12 @@ def test_desktop_fullscreen_and_resume(tmp_path):
     assert QTest.qWaitForWindowExposed(window, 4000)
     assert window.width() <= min(1920, window.screen().availableGeometry().width())
     assert window.height() <= min(1080, window.screen().availableGeometry().height())
+    assert serif(40, True).bold()
+    settings = Settings(window)
+    settings.show()
+    QTest.qWait(80)
+    assert settings.height() >= 600
+    settings.close()
     QTest.mouseClick(window.full, Qt.LeftButton)
     QTest.qWait(300)
     assert window.isFullScreen()

@@ -1,7 +1,7 @@
 import pytest
 
-from raffle_assistant.importers import apply_extractor, parse_table_range, split_text
-from raffle_assistant.importers import read_source, parse_rows, PRESET_PATTERNS
+from raffle.importers import apply_extractor, parse_table_range, split_text
+from raffle.importers import read_source, parse_rows, PRESET_PATTERNS
 
 
 def test_split_text_by_newline_and_custom_separator():

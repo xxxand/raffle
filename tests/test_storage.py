@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from raffle_assistant.storage import Store
+from raffle.storage import Store
 
 
 def test_store_persists_list_history_and_counts(tmp_path):

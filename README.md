@@ -61,7 +61,7 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1
 # macOS / Linux: source .venv/bin/activate
 python -m pip install -e ".[dev]"
-python -m raffle_assistant
+raffle
 ```
 
 ```bash
@@ -72,11 +72,11 @@ python scripts/build_windows.py
 
 打包脚本使用当前操作系统的 PyInstaller，产物在 `dist/`。Windows 生成单文件 EXE；在 macOS 上执行同一脚本生成 APP。也可在 GitHub Actions 手动运行 `Build macOS app`。发行包没有商业代码签名或 Apple 公证。
 
-项目采用 [MITNC-1.1](LICENSE)。随附的 Lora 和 Noto Serif SC 字体使用 [SIL Open Font License 1.1](src/raffle_assistant/fonts/OFL.txt)。
+项目采用 [MITNC-1.1](LICENSE)。随附的 Lora 和 Noto Serif SC 字体使用 [SIL Open Font License 1.1](src/raffle/fonts/OFL.txt)。
 
 ## Linux 与 WSLg
 
-在 WSL2 的 Ubuntu 终端进入项目目录。已安装项目时，运行 `python -m raffle_assistant`；使用 Linux 独立版时，运行 `./dist/抽签助手`。Windows 和 WSL 各自保存数据，可用完整配置 ZIP 互相迁移。
+在 WSL2 的 Ubuntu 终端进入项目目录。已安装项目时，运行 `raffle` 或 `python -m raffle`；使用 Linux 独立版时，运行 `./dist/抽签助手`。Windows 和 WSL 各自保存数据，可用完整配置 ZIP 互相迁移。
 
 WSLg 使用 Wayland 显示窗口，音频通过 WSLg 的音频设备播放。如果终端预设了其他 Qt 显示后端，可运行：
 

@@ -23,12 +23,13 @@ from PySide6.QtWidgets import (
 from .widgets import Panel, button, line
 
 
-def serif(size):
+def serif(size, bold=False):
     font = QFont()
     font.setFamilies(
         ["Lora", "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun"]
     )
     font.setPixelSize(max(1, int(size)))
+    font.setBold(bold)
     return font
 
 
@@ -115,14 +116,14 @@ class Stage(QWidget):
         flags = Qt.AlignCenter | Qt.TextWrapAnywhere
         size = int(size)
         while size > 10:
-            font = serif(size)
+            font = serif(size, text == self.title)
             if (
                 QFontMetrics(font).boundingRect(rect.toRect(), flags, text).height()
                 <= rect.height()
             ):
                 break
             size = int(size * 0.9)
-        painter.setFont(serif(max(10, size)))
+        painter.setFont(serif(max(10, size), text == self.title))
         painter.setPen(QColor(color))
         painter.drawText(rect, flags, text)
 
